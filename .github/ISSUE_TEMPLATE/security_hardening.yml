@@ -1,0 +1,67 @@
+name: Security hardening task
+description: A planned security improvement or review item. NOT for vulnerability reports.
+title: "[Security] "
+labels: ["type:security", "security-sensitive"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This form is public.** Use it only for hardening work and reviews that expose no exploitable detail.
+
+        To report a vulnerability, use **private vulnerability reporting**: https://github.com/Astreus-J/orbitpay/security/advisories/new (see SECURITY.md).
+        Never paste keys, seeds, tokens or production credentials.
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+    validations:
+      required: true
+  - type: textarea
+    id: threat
+    attributes:
+      label: Threat addressed
+      description: Reference an item in `docs/security/threat-model.md` (for example T-07 replay).
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+    validations:
+      required: true
+  - type: textarea
+    id: technical
+    attributes:
+      label: Technical requirements
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Include a negative test per criterion, an attempt that must be rejected.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+  - type: textarea
+    id: deliverables
+    attributes:
+      label: Expected deliverables
+    validations:
+      required: true
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing requirements
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: Documentation requirements
+    validations:
+      required: true

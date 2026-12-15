@@ -1,0 +1,41 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - depguard
+    - errorlint
+    - gosec
+    - misspell
+    - unparam
+  settings:
+    depguard:
+      rules:
+        # Module boundaries (docs/architecture/modules.md). Domain code never
+        # reaches for infrastructure; the composition root in apps/ wires it.
+        services-are-pure:
+          files:
+            - "**/services/**"
+          deny:
+            - pkg: github.com/Astreus-J/orbitpay/apps
+              desc: services must not depend on apps (apps wire services, not the reverse)
+            - pkg: github.com/Astreus-J/orbitpay/adapters
+              desc: services depend on ports they define, never on concrete adapters
+        adapters-do-not-reach-up:
+          files:
+            - "**/adapters/**"
+          deny:
+            - pkg: github.com/Astreus-J/orbitpay/apps
+              desc: adapters must not depend on apps
+  exclusions:
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

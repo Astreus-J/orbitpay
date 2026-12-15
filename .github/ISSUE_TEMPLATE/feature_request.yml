@@ -1,0 +1,66 @@
+name: Feature request
+description: Propose a new capability. It becomes one or more tasks after triage.
+title: "[Feature] "
+labels: ["type:feature"]
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: The capability you want and who it is for (agent developer, app developer, operator).
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context and motivation
+      description: The problem today, and what you do instead. Link prior discussion.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is in, what is out.
+    validations:
+      required: true
+  - type: textarea
+    id: technical
+    attributes:
+      label: Technical requirements
+      description: API shape, modules affected, protocol or network constraints. Say how it keeps OrbitPay non-custodial and deterministic.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+  - type: textarea
+    id: deliverables
+    attributes:
+      label: Expected deliverables
+    validations:
+      required: true
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing requirements
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: Documentation requirements
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

@@ -1,0 +1,48 @@
+name: Bug report
+description: Something behaves differently from the documented behavior.
+title: "[Bug] "
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this could let someone move funds without authorization, bypass a policy, or leak a key, **do not file it here**. Use private vulnerability reporting (see SECURITY.md).
+        Never paste private keys, seeds, API keys or tokens. Redact them.
+  - type: textarea
+    id: objective
+    attributes:
+      label: What is wrong
+      description: Expected behavior versus actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands or requests, on testnet or with mocks.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Logs (redacted), request id (`X-Request-Id`), transaction hash on testnet. Failures are reported as they are, not interpreted.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria for the fix
+      description: How we will know it is fixed. A regression test is always required.
+      placeholder: "- [ ] A regression test fails before the fix and passes after"
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: Who is affected and how badly. Does it risk wrong payment state or double execution?

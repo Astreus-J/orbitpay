@@ -1,0 +1,51 @@
+name: Epic
+description: A coherent body of work made of child issues. Maintainers only.
+title: "EPIC-nn — "
+labels: ["type:epic"]
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Business and technical context
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: In scope and out of scope. Separate MVP from post-MVP and future.
+    validations:
+      required: true
+  - type: textarea
+    id: outcomes
+    attributes:
+      label: Expected outcomes
+    validations:
+      required: true
+  - type: textarea
+    id: children
+    attributes:
+      label: Child issues
+      description: Link children as GitHub sub-issues. A checklist of `#n` references is the fallback.
+      placeholder: "- [ ] #"
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+    validations:
+      required: true
+  - type: textarea
+    id: completion
+    attributes:
+      label: Completion criteria
+      description: Observable conditions under which the epic can be closed.
+    validations:
+      required: true

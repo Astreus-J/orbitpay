@@ -1,0 +1,69 @@
+name: Research / technical investigation
+description: Answer a technical question or run a feasibility gate. Produces a document and a decision, not product code.
+title: "[Research] "
+labels: ["type:research"]
+body:
+  - type: input
+    id: epic
+    attributes:
+      label: Parent epic
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: Question to answer
+      description: One concrete question, answerable with evidence.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why the answer matters and what is blocked until it exists.
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: Sources to consult
+      description: Official documentation first. Third-party articles and community repos are leads, not evidence.
+    validations:
+      required: true
+  - type: textarea
+    id: gate
+    attributes:
+      label: Feasibility gate
+      description: The checks that must pass before implementation issues are created. Each must be observable (a testnet transaction, a deployed address, a passing call).
+      placeholder: "- [ ] Official documentation lists the network and asset\n- [ ] A real testnet round trip was observed and recorded"
+  - type: textarea
+    id: deliverables
+    attributes:
+      label: Expected deliverables
+      description: Usually an update to `docs/integrations/*.md` or an ADR, plus evidence files.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcomes
+      description: What happens on pass, and on fail (for example "close the implementation issues as Cancelled").
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing requirements
+      description: How the findings are verified. Write "none" only for pure document research.
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: Documentation requirements
+    validations:
+      required: true

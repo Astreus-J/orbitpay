@@ -1,0 +1,93 @@
+name: Task
+description: A small, independently verifiable piece of implementation work.
+title: "[Exx-nn] "
+labels: ["type:task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A task must be finishable in one pull request and checkable by someone else. If it needs more than ~8 points of effort, split it.
+  - type: input
+    id: epic
+    attributes:
+      label: Parent epic
+      description: Issue reference of the epic, for example `#12`.
+    validations:
+      required: true
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: What this task achieves, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why it is needed. Link ADRs and docs (`docs/...`) instead of repeating them.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is in, and explicitly what is out.
+    validations:
+      required: true
+  - type: textarea
+    id: technical
+    attributes:
+      label: Technical requirements
+      description: Modules and packages touched, interfaces, constraints, security notes.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: A checklist. Each item must be verifiable by someone who did not write the code.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Issues that must be done first (`Blocked by #n`) and feasibility gates that must have passed.
+  - type: textarea
+    id: deliverables
+    attributes:
+      label: Expected deliverables
+      description: Code, config, docs, evidence (test output, testnet transaction hashes).
+    validations:
+      required: true
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing requirements
+      description: Which tests must exist and which failure paths they cover.
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: Documentation requirements
+      description: Docs, ADRs, OpenAPI or README sections to add or update. Write "none" if none.
+    validations:
+      required: true
+  - type: dropdown
+    id: scope-class
+    attributes:
+      label: Scope class
+      options: ["MVP (hackathon)", "Post-MVP", "Future"]
+    validations:
+      required: true
+  - type: dropdown
+    id: complexity
+    attributes:
+      label: Complexity (points)
+      description: Relative points. 13 or more means split the task.
+      options: ["1", "2", "3", "5", "8"]
+    validations:
+      required: true

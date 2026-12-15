@@ -1,0 +1,31 @@
+name: PR validation
+
+# Enforces one rule CI cannot see: every pull request is linked to the issue it works on,
+# so GitHub Issues stay the single source of execution status.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  linked-issue:
+    name: linked-issue
+    # Dependency update PRs are opened by Dependabot and have no backlog issue.
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // The PR body is untrusted input: it is only matched against a regex, never executed.
+            const body = context.payload.pull_request.body ?? "";
+            const ref = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?|related to)\s+([\w.-]+\/[\w.-]+)?#\d+/i;
+            if (!ref.test(body)) {
+              core.setFailed(
+                "This pull request does not reference an issue. Add a line such as " +
+                "'Closes #123' (the work is finished by this PR) or 'Refs #123' (partial work)."
+              );
+            }

@@ -1,0 +1,31 @@
+# Secrets and local environment. Never commit these.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.keystore
+secrets/
+.stellar/
+
+# Go
+/bin/
+*.test
+*.out
+coverage.txt
+
+# Node / TypeScript
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local tooling
+.claude/

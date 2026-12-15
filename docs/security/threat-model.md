@@ -1,0 +1,34 @@
+# Threat model
+
+Status: **Proposed**, first pass. Each threat has an ID that issues and PRs reference (for example "addresses T-07"). A mitigation is **planned** until the linked test exists.
+
+Method: trust boundaries from the [security architecture](security-architecture.md); STRIDE-flavored; mapped to the risks listed in the project brief. Severity follows the KZ QA scale (CRITICAL, HIGH, MEDIUM, LOW, INFO) as an impact estimate if the threat is realized and unmitigated.
+
+| ID | Threat | Impact | Mitigation | Required tests | Epic |
+|---|---|---|---|---|---|
+| T-01 | **Private key exposure** (in code, logs, CI, DB, error messages, fixtures) | CRITICAL | Non-custodial design; no key fields in schemas; log redaction; secret scanning with push protection; `.gitignore` for key patterns; keys only generated at run time on testnet | Log-leak tests (query string, headers, bodies); a scanner check in CI; schema review that no column can hold key material | EPIC-14 |
+| T-02 | **Unauthorized transaction execution** (calling execute without authorization, or on another agent's intent) | CRITICAL | Execution requires state `AUTHORIZED`; ownership check on every call; compare-and-set state transition | Executing in `REQUESTED`/`FAILED`/`VERIFIED` is rejected; cross-agent access returns not-found; unauthenticated call rejected | EPIC-02, EPIC-14 |
+| T-03 | **Replay** (reusing a signed payload, auth entry or credential) | HIGH | Ledger-based expiration on auth entries; payload bound to the intent; used hashes recorded; intent expiry | Same payload twice executes once; expired payload rejected; payload for another intent rejected | EPIC-04, EPIC-03 |
+| T-04 | **Incorrect state transition** (marking settled early or out of order) | HIGH | One transition table; only the verifier can enter `VERIFIED` | **Implemented:** transition table and path property tests. Planned: integration test that `SUBMITTED` never yields a receipt | EPIC-10 |
+| T-05 | **Double execution** (concurrent or retried execute creates two payments) | CRITICAL | Idempotency keys; per-intent lock; read-by-hash before any re-submit | Parallel execute produces one submission; timeout then retry does not double pay; same key, different body is a conflict | EPIC-02, EPIC-03 |
+| T-06 | **Malicious protocol response** (hostile 402 demand, lying facilitator, oversized or malformed payloads, redirect to another host) | HIGH | Strict decoding and size limits; payee and amount re-derived and compared; pinned hosts; success is a claim until verified | Fuzz and hostile-fixture tests per adapter; mismatched amount/payee rejected before signing | EPIC-04, EPIC-05 |
+| T-07 | **Invalid settlement verification** (accepting a successful but different transaction; trusting one wrong RPC) | CRITICAL | Verifier matches operation, destination, asset, amount; independent read by hash; multi-RPC verification as hardening | Success tx with wrong destination or amount does not verify; RPC returning a fabricated success is detected where multi-RPC exists | EPIC-10 |
+| T-08 | **Policy bypass** (calling the chain directly, splitting a payment to dodge a limit, racing two payments past a period limit) | HIGH | Enforcement levels documented honestly (A at MVP); period limits computed in one transaction with row locks; aggregate across assets/networks defined explicitly | Split-payment and concurrent-spend tests prove the period limit holds; documentation test: README states level A | EPIC-06 |
+| T-09 | **API authentication and authorization flaws** (credential in URL, IDOR, privilege escalation to approver) | CRITICAL | Hashed credentials, scoped; ownership checks; separate approver scope; no credentials in URLs | IDOR tests on every resource; agent cannot approve its own `REVIEW`; credential in query string is rejected and not logged | EPIC-14 |
+| T-10 | **Secrets management failures** (secrets in images, env dumps, committed `.env`) | HIGH | Platform secrets, file-based secrets, `.dockerignore`/`.gitignore`, config never echoed | Image inspection test (no `.env`, no key files); `/v1/meta` exposes only non-secret build and network information (implemented) | EPIC-14 |
+| T-11 | **Cross-chain timeout or partial failure** (burn happened, mint never did; attestation never arrives) | HIGH | `funds_at_risk` marking; recovery intent model; per-leg timeouts; no silent stalls | Simulated attestation delay and failure end in explicit states; recovery completes a stuck transfer on testnet when the gate passes | EPIC-07, EPIC-08 |
+| T-12 | **Wrong amount from precision mismatch** (7 vs 6 decimals, rounding, overflow) | HIGH | Integer money type; explicit conversion that refuses to drop value silently; show user the exact moved amount | Property tests on conversions; 7→6 dust handling test | EPIC-02, EPIC-08 |
+| T-13 | **Supply chain** (malicious or vulnerable dependency, compromised action) | HIGH | SHA-pinned actions; lockfiles; Dependabot; no unlicensed code copied; vulnerability scanning task | CI scan job; license check in dependency review | EPIC-14 |
+| T-14 | **Denial of service / abuse** (unbounded requests, expensive evaluations, queue flooding) | MEDIUM | Request and body limits (HTTP timeouts implemented), rate limits, bounded policy complexity | Oversized-body and slow-client tests; rate-limit tests | EPIC-14 |
+| T-15 | **Tampering with audit history** | HIGH | Append-only table with hash chain; periodic verification; restricted DB roles | Altered or deleted row is detected by the verifier | EPIC-10 |
+| T-16 | **Prompt injection steering an agent into a bad payment** (instructions in a fetched page or tool output) | HIGH | Authorization never delegated to a model; limits and allowlists apply regardless of what the agent "decides"; MCP tools expose bounded operations only | Policy blocks an out-of-allowlist payee requested by an agent; MCP tool descriptions cannot widen permissions | EPIC-06, EPIC-12 |
+| T-17 | **Mainnet or real-funds use by mistake** | CRITICAL | Process refuses non-testnet network at start-up (**implemented and tested**); docs state testnet-only | Config test (implemented); CI check that no mainnet passphrase or endpoint is committed | EPIC-14 |
+
+## Review cadence
+
+- Update this file in the same PR as any change to a trust boundary, an adapter, or the state machine.
+- Before the hackathon submission, the QA role walks every row and records evidence (tests, results) or an explicit "not covered".
+
+## Not covered yet
+
+Physical and infrastructure security of a hosted demo, social engineering, legal and regulatory analysis (money transmission, custody classification). The non-custodial design is intended to keep OrbitPay out of custody, but **this document is not legal advice** and that classification needs qualified review before any production use.

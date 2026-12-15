@@ -1,0 +1,95 @@
+openapi: 3.1.0
+info:
+  title: OrbitPay API
+  version: 0.0.0
+  summary: Financial infrastructure for autonomous agents.
+  description: |
+    Contract-first description of the OrbitPay HTTP API. Only endpoints that exist in the
+    running service are listed here; payment endpoints are added together with their
+    implementation (see the backlog, EPIC-02).
+
+    Every error is an RFC 9457 problem document (`application/problem+json`).
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: http://localhost:8080
+    description: Local development
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      summary: Liveness probe
+      responses:
+        "200":
+          description: The process is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+        "405":
+          $ref: "#/components/responses/Problem"
+  /v1/meta:
+    get:
+      operationId: getMeta
+      summary: Service description
+      description: Returns non-secret build and network information.
+      responses:
+        "200":
+          description: Service description.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Meta"
+        "405":
+          $ref: "#/components/responses/Problem"
+components:
+  schemas:
+    Meta:
+      type: object
+      required: [service, version, api_version, network]
+      properties:
+        service:
+          type: string
+          examples: [orbitpay-api]
+        version:
+          type: string
+        api_version:
+          type: string
+          examples: [v1]
+        network:
+          type: string
+          description: Stellar network the process is configured for.
+          enum: [testnet]
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          description: A URI reference identifying the problem type.
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        request_id:
+          type: string
+          description: Value of the X-Request-Id response header, for support and log correlation.
+  responses:
+    Problem:
+      description: Error.
+      headers:
+        X-Request-Id:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"

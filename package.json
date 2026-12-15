@@ -1,0 +1,17 @@
+{
+  "name": "orbitpay-workspace",
+  "private": true,
+  "description": "Workspace root for OrbitPay TypeScript packages. Go code is built with the go toolchain.",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present"
+  }
+}
