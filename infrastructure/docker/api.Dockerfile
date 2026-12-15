@@ -2,7 +2,7 @@
 # Build context: the repository root.
 #   docker build -f infrastructure/docker/api.Dockerfile -t orbitpay-api:dev .
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum* ./
 RUN go mod download
