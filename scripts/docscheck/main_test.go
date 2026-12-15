@@ -58,3 +58,16 @@ func TestCheckFindsProblems(t *testing.T) {
 		t.Errorf("links inside code fences must be ignored:\n%s", joined)
 	}
 }
+
+func TestCheckFlagsEmptyMarkdown(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "docs/empty.md", "  \n")
+
+	got, err := check(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "docs/empty.md: file is empty") {
+		t.Fatalf("got %v; want one empty-file problem", got)
+	}
+}
