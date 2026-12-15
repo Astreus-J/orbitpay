@@ -29,8 +29,9 @@ Every ADR has these sections: **Status**, **Context**, **Decision**, **Alternati
 | [0010](0010-stellar-integration-strategy.md) | Stellar integration strategy | Proposed |
 | [0011](0011-interoperability-strategy.md) | Interoperability strategy and feasibility gates | Proposed |
 | [0012](0012-license.md) | License: Apache-2.0 | Proposed |
-| [0013](0013-repository-and-workflow-conventions.md) | Repository and workflow conventions | Proposed |
+| [0013](0013-repository-and-workflow-conventions.md) | Repository and workflow conventions (decisions 1–3 superseded by 0015) | Proposed |
 | [0014](0014-api-style-and-errors.md) | API style, versioning and errors | Accepted |
+| [0015](0015-gitflow-branching-and-versioning.md) | GitFlow branching, SemVer versioning and English commits | Accepted |
 
 ## Why some are "Proposed"
 

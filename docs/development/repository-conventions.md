@@ -32,4 +32,17 @@ Conventional Commit types: `feat`, `fix`, `docs`, `test`, `refactor`, `chore`, `
 
 ## Pull requests
 
-One concern per PR, linked to an issue, small enough to review. The PR template carries the safety checklist. Squash merge only.
+One concern per PR, linked to an issue, small enough to review. The PR template carries the safety checklist.
+
+## Branches, commits and versions (GitFlow)
+
+Defined in [ADR-0015](../decisions/0015-gitflow-branching-and-versioning.md); summary:
+
+| Branch | From | Into | Merge |
+|---|---|---|---|
+| `feature/<issue>-<slug>`, `bugfix/<issue>-<slug>` | `develop` | `develop` | squash |
+| `release/<X.Y.Z>` | `develop` | `main` | merge commit, then tag `v<X.Y.Z>` |
+| `hotfix/<X.Y.Z>` | `main` | `main` | merge commit, then tag |
+| `main` back-merge | `main` | `develop` | merge commit |
+
+`develop` is the default branch. Commits, PR titles, branch names and docs are in **English**; commits follow Conventional Commits (`type(scope): summary`). Versions follow SemVer, `0.MINOR.PATCH` until a deliberate `1.0.0`; tags exist only on `main`. No version has been released yet.

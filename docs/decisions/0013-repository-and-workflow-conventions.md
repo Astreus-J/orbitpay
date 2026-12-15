@@ -7,6 +7,8 @@
 
 Proposed. These are the project's own conventions, chosen for a small team and a fast MVP. Any maintainer may propose changes by ADR.
 
+**Decisions 1, 2 and 3 (branching, merge method, pull request rules) are superseded by [ADR-0015](0015-gitflow-branching-and-versioning.md)**, which adopts GitFlow. They are kept below as written so the history of the decision is not lost; decisions 4–14 still apply.
+
 ## Context
 
 The KZ Development Agent v0.5.0 documentation (inspected in `ecossistema-agentes`, 2026-12-15) defines roles, a task lifecycle, a protocol and a method. It was checked for repository conventions:
@@ -25,9 +27,9 @@ The KZ Development Agent v0.5.0 documentation (inspected in `ecossistema-agentes
 
 ## Decision
 
-1. **Branching:** trunk-based. `main` is always releasable; short-lived branches `type/issue-slug` (`feat/42-payment-intent-entity`). No `develop` branch, no GitFlow.
-2. **Commits and PR titles:** Conventional Commits, scope = module. **Squash merge** only; linear history; the PR title is the commit.
-3. **Pull requests:** required for `main`, must reference an issue (`Closes #n` / `Refs #n`, enforced by a workflow), must pass the required checks (`go`, `go-lint`, `typescript`, `docs`, `docker-build`, `linked-issue`).
+1. **Branching (superseded by ADR-0015):** trunk-based. `main` is always releasable; short-lived branches `type/issue-slug` (`feat/42-payment-intent-entity`). No `develop` branch, no GitFlow.
+2. **Commits and PR titles (merge method superseded by ADR-0015; Conventional Commits still apply):** Conventional Commits, scope = module. **Squash merge** only; linear history; the PR title is the commit.
+3. **Pull requests (superseded by ADR-0015, which adds `develop` and the `gitflow` check):** required for `main`, must reference an issue (`Closes #n` / `Refs #n`, enforced by a workflow), must pass the required checks (`go`, `go-lint`, `typescript`, `docs`, `docker-build`, `linked-issue`).
 4. **Process:** Kanban, no sprints. Milestones are phases with exit criteria, not time boxes.
 5. **GitHub Project statuses mapped to KZ states:**
 
@@ -53,7 +55,7 @@ The KZ Development Agent v0.5.0 documentation (inspected in `ecossistema-agentes
 
 ## Alternatives considered
 
-- **GitFlow.** Ceremony for a project with no release trains. Rejected.
+- **GitFlow.** Rejected at the time as ceremony for a project with no release trains; the maintainer later chose it anyway, see ADR-0015.
 - **Scrum with sprints.** Suits ritualized teams; KZ itself recommends Kanban for one person. Rejected.
 - **Labels only, no Project fields** (or the reverse). Each alone loses something; the split above avoids duplicating the same fact in both.
 - **Merge commits or rebase merges.** Noisier history or lost PR context. Squash chosen.

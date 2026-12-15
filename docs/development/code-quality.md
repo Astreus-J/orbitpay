@@ -25,7 +25,7 @@ Status: tools and rules below are **configured and enforced in CI** unless marke
 
 ## Commits, PRs and reviews
 
-- Conventional Commits; squash merge; PR linked to an issue ([ADR-0013](../decisions/0013-repository-and-workflow-conventions.md)).
+- Conventional Commits in English; feature branches squash-merged into `develop`; PR linked to an issue ([ADR-0015](../decisions/0015-gitflow-branching-and-versioning.md)).
 - Review checks: acceptance criteria met; failure paths tested; no secret; boundaries respected; docs/ADR updated.
 - Code touching authorization, payment state, key handling, adapters or CI needs an explicit security review (label `security-sensitive`).
 

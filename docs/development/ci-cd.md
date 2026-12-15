@@ -1,6 +1,6 @@
 # CI/CD strategy
 
-Status: CI is **configured** in `.github/workflows/`. Whether it passes on GitHub is **not verified**: nothing has been pushed. The commands it runs were run locally (see "Local verification").
+Status: CI is **configured** in `.github/workflows/`. The five jobs of `ci.yml` passed on GitHub for the initial commit on `main`; the PR-validation jobs only run on pull requests and are verified through the pull request that introduced them (see [github-setup.md](github-setup.md)).
 
 ## Principles
 
@@ -14,19 +14,20 @@ Status: CI is **configured** in `.github/workflows/`. Whether it passes on GitHu
 
 | Workflow | Trigger | Jobs (required checks in bold) |
 |---|---|---|
-| [`ci.yml`](../../.github/workflows/ci.yml) | pull request; push to `main` | **`go`** (gofmt, vet, build, test with `-race`), **`go-lint`** (golangci-lint v2.16.0), **`typescript`** (`npm ci`, lint, typecheck, test, build), **`docs`** (`go run ./scripts/docscheck`), **`docker-build`** (image build, compose config; nothing pushed) |
-| [`pr-validation.yml`](../../.github/workflows/pr-validation.yml) | pull request opened/edited/synchronized | **`linked-issue`**: the PR body must reference an issue (`Closes #n`, `Refs #n`); skipped for Dependabot |
-| [`dependabot.yml`](../../.github/dependabot.yml) | weekly | Go modules, npm, GitHub Actions, Docker base images |
+| [`ci.yml`](../../.github/workflows/ci.yml) | pull request; push to `main` or `develop` | **`go`** (gofmt, vet, build, test with `-race`), **`go-lint`** (golangci-lint v2.16.0), **`typescript`** (`npm ci`, lint, typecheck, test, build), **`docs`** (`go run ./scripts/docscheck`), **`docker-build`** (image build, compose config; nothing pushed) |
+| [`pr-validation.yml`](../../.github/workflows/pr-validation.yml) | pull request opened/edited/synchronized | **`linked-issue`**: the PR body must reference an issue (`Closes #n`, `Refs #n`); not required for `release/*` PRs and the `main` into `develop` back-merge. **`gitflow`**: branch names and base/head combinations ([ADR-0015](../decisions/0015-gitflow-branching-and-versioning.md)), and a Conventional Commit title. Both skipped for Dependabot |
+| [`dependabot.yml`](../../.github/dependabot.yml) | weekly | Go modules, npm, GitHub Actions, Docker base images; pull requests target `develop` |
 
-The six bold names are the required status checks in [`ruleset-main.json`](../../scripts/github/ruleset-main.json).
+The seven bold names are the required status checks in [`ruleset-main.json`](../../scripts/github/ruleset-main.json) and [`ruleset-develop.json`](../../scripts/github/ruleset-develop.json).
 
-## Merge flow
+## Merge flow (GitFlow, [ADR-0015](../decisions/0015-gitflow-branching-and-versioning.md))
 
 ```text
-branch ─▶ PR (Closes #n) ─▶ required checks green ─▶ review ─▶ squash merge ─▶ main
+feature/* ─▶ PR to develop (Closes #n) ─▶ required checks green ─▶ review ─▶ squash merge ─▶ develop
+release/*  ─▶ PR to main  (merge commit) ─▶ tag vX.Y.Z ─▶ PR main to develop (merge commit)
 ```
 
-`main` is always releasable. Releases (tags, container publication, SDK publication) are **not defined yet** and will be decided with an ADR before the first one.
+`main` only holds released code and every commit on it is tagged. Releases (tags, container publication, SDK publication) are **not yet cut**: the release procedure is defined, the first release and what gets published are not (backlog E15-09, E11-09).
 
 ## Local verification (what was actually run when this was written)
 

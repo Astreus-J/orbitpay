@@ -1,7 +1,9 @@
 name: PR validation
 
-# Enforces one rule CI cannot see: every pull request is linked to the issue it works on,
-# so GitHub Issues stay the single source of execution status.
+# Enforces what CI cannot see (docs/decisions/0015-gitflow-branching-and-versioning.md):
+#   linked-issue: every pull request is linked to the issue it works on, so GitHub Issues stay
+#                 the single source of execution status.
+#   gitflow:      branch names, which branch may merge into which, and a Conventional Commit title.
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
@@ -20,12 +22,72 @@ jobs:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            // The PR body is untrusted input: it is only matched against a regex, never executed.
-            const body = context.payload.pull_request.body ?? "";
+            // The PR body and branch name are untrusted input: they are only matched against regexes.
+            const pr = context.payload.pull_request;
+            const head = pr.head.ref;
+            // Release pull requests and the main -> develop back-merge close no backlog issue.
+            if (/^release\//.test(head) || (head === "main" && pr.base.ref === "develop")) {
+              core.info("Release or back-merge pull request: no linked issue required.");
+              return;
+            }
+            const body = pr.body ?? "";
             const ref = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?|related to)\s+([\w.-]+\/[\w.-]+)?#\d+/i;
             if (!ref.test(body)) {
               core.setFailed(
                 "This pull request does not reference an issue. Add a line such as " +
                 "'Closes #123' (the work is finished by this PR) or 'Refs #123' (partial work)."
               );
+            }
+
+  gitflow:
+    name: gitflow
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const head = pr.head.ref;
+            const base = pr.base.ref;
+            const errors = [];
+
+            const topic = /^(feature|bugfix)\/[0-9]+-[a-z0-9][a-z0-9-]*$/;
+            const version = "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)";
+            const release = new RegExp(`^release/${version}$`);
+            const hotfix = new RegExp(`^hotfix/${version}$`);
+
+            if (base === "main") {
+              if (!release.test(head) && !hotfix.test(head)) {
+                errors.push(`Only release/<X.Y.Z> or hotfix/<X.Y.Z> may merge into main (head is '${head}').`);
+              }
+            } else if (base === "develop") {
+              if (!topic.test(head) && head !== "main") {
+                errors.push(
+                  `Pull requests into develop come from feature/<issue>-<slug>, bugfix/<issue>-<slug>, ` +
+                  `or main (back-merge after a release); head is '${head}'.`
+                );
+              }
+            } else if (release.test(base)) {
+              if (!/^bugfix\/[0-9]+-[a-z0-9][a-z0-9-]*$/.test(head)) {
+                errors.push(`Only bugfix/<issue>-<slug> may merge into ${base} (head is '${head}').`);
+              }
+            } else {
+              errors.push(`Base branch '${base}' is not part of the GitFlow model (main, develop, release/*).`);
+            }
+
+            // Title: Conventional Commit. 'release' is reserved for release pull requests.
+            const title = pr.title;
+            const cc = /^(feat|fix|docs|test|refactor|perf|build|ci|chore|security|revert|release)(\([a-z0-9._-]+\))?!?: \S.*$/;
+            if (!cc.test(title)) {
+              errors.push(
+                `The title '${title}' is not a Conventional Commit. Use 'type(scope): summary', ` +
+                `for example 'feat(policy): add recipient allowlist'. Write it in English.`
+              );
+            } else if (/^release/.test(title) && !release.test(head)) {
+              errors.push("The 'release' type is only for release/<X.Y.Z> pull requests.");
+            }
+
+            if (errors.length) {
+              core.setFailed(errors.join("\n"));
             }

@@ -6,10 +6,10 @@
 
 | Classification | Issues | Complexity points |
 |---|---:|---:|
-| MVP | 104 | 321 |
+| MVP | 105 | 324 |
 | Post-MVP | 16 | 41 |
 | Future | 4 | 12 |
-| **Total** | **124** + 15 epics | **374** |
+| **Total** | **125** + 15 epics | **377** |
 
 Complexity points are relative effort (1, 2, 3, 5, 8), not time. No dates are promised.
 
@@ -17,7 +17,7 @@ Complexity points are relative effort (1, 2, 3, 5, 8), not time. No dates are pr
 
 | Epic | Title | Milestone | Scope | Issues | Points | Link |
 |---|---|---|---|---:|---:|---|
-| EPIC-01 | Project Foundation & Architecture | M1 — Foundation | MVP | 8 | 14 | [#1](https://github.com/Astreus-J/orbitpay/issues/1) |
+| EPIC-01 | Project Foundation & Architecture | M1 — Foundation | MVP | 9 | 17 | [#1](https://github.com/Astreus-J/orbitpay/issues/1) |
 | EPIC-02 | Orbit Core & Payment Intent Engine | M2 — Core Payment Flow & Stellar | MVP | 12 | 44 | [#2](https://github.com/Astreus-J/orbitpay/issues/2) |
 | EPIC-03 | Stellar Integration | M2 — Core Payment Flow & Stellar | MVP | 12 | 44 | [#3](https://github.com/Astreus-J/orbitpay/issues/3) |
 | EPIC-04 | x402 Payment Adapter | M3 — Protocol Integration | MVP | 9 | 27 | [#4](https://github.com/Astreus-J/orbitpay/issues/4) |
@@ -68,7 +68,7 @@ Implementation issues for gated integrations do not exist. Only research and dec
 
 ## Recommended order
 
-### M1 — Foundation (10 issues)
+### M1 — Foundation (11 issues)
 
 | Issue | Title | Scope | Pri | Pts | Depends on | Link |
 |---|---|---|---|---:|---|---|
@@ -80,6 +80,7 @@ Implementation issues for gated integrations do not exist. Only research and dec
 | E01-06 | Independent QA audit of the foundation code | MVP | P1 | 3 | E01-02 | [#41](https://github.com/Astreus-J/orbitpay/issues/41) |
 | E01-07 | New-contributor onboarding dry run | MVP | P2 | 1 | E01-02 | [#42](https://github.com/Astreus-J/orbitpay/issues/42) |
 | E01-08 | Register OrbitPay in the KZ ledger (optional) | Post-MVP | P3 | 1 | E01-02 | [#43](https://github.com/Astreus-J/orbitpay/issues/43) |
+| E01-09 | Adopt GitFlow branching, SemVer tags and English commit convention | MVP | P1 | 3 | E01-02 | [#142](https://github.com/Astreus-J/orbitpay/issues/142) |
 | E14-01 | Verify secret scanning and push protection are on; add a CI secret scan | MVP | P0 | 1 | E01-02 | [#44](https://github.com/Astreus-J/orbitpay/issues/44) |
 | E14-02 | Add govulncheck, npm audit and dependency review to CI | MVP | P1 | 2 | E01-02 | [#45](https://github.com/Astreus-J/orbitpay/issues/45) |
 

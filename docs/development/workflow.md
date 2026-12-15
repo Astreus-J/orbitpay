@@ -14,7 +14,7 @@ This file maps that to the **KZ Development Agent v0.5.0** (inspected in `ecossi
 
 ## What KZ does **not** define (OrbitPay decisions)
 
-GitFlow or any branching model, branch names, commit message format, PR rules, sprints, GitHub status names. OrbitPay uses trunk-based development, Conventional Commits, squash merges and the status mapping below.
+GitFlow or any branching model, branch names, commit message format, PR rules, sprints, GitHub status names. OrbitPay uses GitFlow ([ADR-0015](../decisions/0015-gitflow-branching-and-versioning.md)), Conventional Commits in English, SemVer tags and the status mapping below. `Done` means merged into `develop`; a release is a separate event.
 
 ## Roles on GitHub
 

@@ -62,6 +62,11 @@ func check(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
+		if len(strings.TrimSpace(string(b))) == 0 {
+			rel, _ := filepath.Rel(root, path)
+			problems = append(problems, fmt.Sprintf("%s: file is empty", rel))
+			return nil
+		}
 		problems = append(problems, checkLinks(root, path, string(b))...)
 		return nil
 	})
