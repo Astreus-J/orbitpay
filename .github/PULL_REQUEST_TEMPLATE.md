@@ -1,3 +1,6 @@
+<!-- Base branch: `develop` for feature/* and bugfix/*. Only release/* and hotfix/* target `main`.
+     The title must be a Conventional Commit in English: `type(scope): summary`. -->
+
 ## Linked issue
 
 <!-- Required. `Closes #123` if this PR finishes the issue, `Refs #123` if it is partial work. -->

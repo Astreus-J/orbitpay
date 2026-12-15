@@ -2,6 +2,10 @@
 # Idempotent GitHub configuration for the OrbitPay repository:
 # labels, milestones, repository settings and security features.
 #
+# GitFlow (ADR-0015): squash merge for feature/bugfix into develop, merge commits for release,
+# hotfix and the main -> develop back-merge. The default branch must be `develop` (set separately:
+# gh api -X PATCH repos/OWNER/REPO -f default_branch=develop).
+#
 # Needs: gh authenticated with the `repo` scope, admin permission on the repository.
 # Safe to re-run. Does not touch branch rulesets (see apply-ruleset.sh) or Projects
 # (see setup-project.sh).
@@ -94,12 +98,14 @@ gh api --method PATCH "repos/${REPO}" \
   -F has_wiki=false \
   -F has_projects=true \
   -F allow_squash_merge=true \
-  -F allow_merge_commit=false \
+  -F allow_merge_commit=true \
   -F allow_rebase_merge=false \
   -F allow_auto_merge=false \
   -F delete_branch_on_merge=true \
   -f squash_merge_commit_title=PR_TITLE \
-  -f squash_merge_commit_message=PR_BODY >/dev/null
+  -f squash_merge_commit_message=PR_BODY \
+  -f merge_commit_title=PR_TITLE \
+  -f merge_commit_message=PR_BODY >/dev/null
 echo "repository settings applied"
 
 gh api --method PUT "repos/${REPO}/topics" \

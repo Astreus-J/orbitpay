@@ -21,17 +21,19 @@ If your idea has no issue, open one with the right template (feature, task, bug,
 ## Workflow
 
 ```text
-issue ──▶ branch ──▶ commits ──▶ pull request ──▶ CI + review ──▶ squash merge ──▶ issue closed
+issue ──▶ feature branch from develop ──▶ commits ──▶ pull request to develop ──▶ CI + review ──▶ squash merge ──▶ issue closed
 ```
 
-1. **Branch from `main`.** Name it `<type>/<issue-number>-<short-slug>`, for example `feat/42-payment-intent-entity`. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `chore`, `security`.
-2. **Commit** with [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`, scope is the module (`policy`, `stellar`, `sdk`, `api`, ...). Example: `feat(policy): add per-recipient allowlist rule`.
-3. **Open a pull request** against `main` using the template. It must contain `Closes #n` (or `Refs #n` for partial work); the PR validation check enforces this.
-4. **CI must be green.** Required checks: `go`, `go-lint`, `typescript`, `docs`, `docker-build`, `linked-issue`.
+1. **Branch from `develop`.** Name it `feature/<issue-number>-<short-slug>` (or `bugfix/...` for a non-urgent fix), in English, for example `feature/42-payment-intent-entity`. `main` only holds released code; do not branch features from it.
+2. **Commit in English** with [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`, imperative mood, scope is the module (`policy`, `stellar`, `sdk`, `api`, ...). Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, `security`, `revert`. Example: `feat(policy): add per-recipient allowlist rule`.
+3. **Open a pull request against `develop`** using the template. Its title is a valid Conventional Commit and its body contains `Closes #n` (or `Refs #n` for partial work); the `gitflow` and `linked-issue` checks enforce both.
+4. **CI must be green.** Required checks: `go`, `go-lint`, `typescript`, `docs`, `docker-build`, `linked-issue`, `gitflow`.
 5. **Review.** Address comments with new commits; do not force-push over a review in progress.
-6. **Squash merge.** The PR title becomes the commit on `main`, so make it a valid Conventional Commit.
+6. **Squash merge into `develop`.** The PR title becomes the commit, and the issue closes because `develop` is the default branch.
 
-These conventions are project decisions, not inherited from anywhere: see [ADR-0013](docs/decisions/0013-repository-and-workflow-conventions.md). Propose changes through an ADR.
+Releases and hotfixes go through `release/<X.Y.Z>` and `hotfix/<X.Y.Z>` into `main` with merge commits and SemVer tags `vX.Y.Z`; maintainers run them, see [ADR-0015](docs/decisions/0015-gitflow-branching-and-versioning.md).
+
+These conventions are project decisions, not inherited from anywhere: see [ADR-0013](docs/decisions/0013-repository-and-workflow-conventions.md) and [ADR-0015](docs/decisions/0015-gitflow-branching-and-versioning.md). Propose changes through an ADR.
 
 ## Definition of Ready (before starting)
 
