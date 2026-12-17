@@ -1,6 +1,6 @@
 # Database migrations
 
-Status: the tool is chosen ([ADR-0016](../decisions/0016-database-migration-tooling.md)); there are **no migrations yet**: the first schema is E02-03. Everything below about the pipeline is exercised by `scripts/migrate/selftest.sh`; the runbook for a failed migration is derived from that test, not from an incident.
+Status: the tool is chosen ([ADR-0016](../decisions/0016-database-migration-tooling.md)); the first four migrations (roles, intents, idempotency keys, audit events; E02-03) are in `db/migrations/`. The pipeline is exercised by `scripts/migrate/selftest.sh` and the schema by `scripts/migrate/schematest.sh`; the runbook for a failed migration is derived from that test, not from an incident.
 
 Migrations are **explicit** (an operator or a deploy step runs them; the API never does), **forward-only** (there is no way to go down) and **atomic** (one file, one transaction). The files and their rules are in [`db/migrations/`](../../db/migrations/README.md).
 
@@ -38,9 +38,19 @@ The failed file ran in one transaction, so nothing from it is left behind (the s
 
 If the file had already been applied in another environment (the same number succeeded elsewhere), do not edit it. Treat that as an incident: after step 3, add a new corrective migration instead.
 
+## Roles
+
+The first migration creates `orbitpay_api`, a `NOLOGIN` group role, so the migrating role needs `CREATEROLE` (or to be a superuser). The API connects as a login user that is a member of it; creating that user, with its own password, is a deployment step and never a migration:
+
+```sql
+CREATE ROLE orbitpay_app LOGIN PASSWORD '...' IN ROLE orbitpay_api;
+```
+
+The migrating role is the owner of the tables and the API role is not. Each migration that creates a table grants the API role what it needs; nothing is granted by default ([domain model](../architecture/domain-model.md#roles)).
+
 ## In CI
 
-The `migrations` job ([ci-cd.md](ci-cd.md)) applies `db/migrations` to a fresh PostgreSQL 17 service, twice, then runs the self-test. To run the self-test locally you need `psql` (or `PSQL` pointing at one, for example `docker exec`) and a database role that may create databases:
+The `migrations` job ([ci-cd.md](ci-cd.md)) applies `db/migrations` to a fresh PostgreSQL 17 service, twice, runs the schema tests (`scripts/migrate/schematest.sh`: every constraint in `db/tests/schema.sql`, and the privileges of a login user that is a member of the API role), then runs the self-test. To run the self-test locally you need `psql` (or `PSQL` pointing at one, for example `docker exec`) and a database role that may create databases:
 
 ```bash
 ORBITPAY_DB_PASSWORD=... scripts/migrate/selftest.sh
@@ -50,4 +60,4 @@ It creates and drops its own scratch databases, one per scenario.
 
 ## Not covered yet
 
-Backups, restores and the production runbook (an operational requirement before any non-demo use, see [deployment](../architecture/deployment.md)); the schema owner and runtime roles (E02-03).
+Backups, restores and the production runbook (an operational requirement before any non-demo use, see [deployment](../architecture/deployment.md)); the login user of the API and its password (a deployment step); retention of idempotency keys (they are never deleted yet).

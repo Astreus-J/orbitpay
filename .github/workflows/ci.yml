@@ -107,6 +107,10 @@ jobs:
         run: scripts/migrate.sh up
       - name: A second run changes nothing
         run: scripts/migrate.sh up
+      # Every constraint of the schema, and the privileges of a login user that is a member of the
+      # API role (db/tests/schema.sql). Migrates its own scratch database.
+      - name: Test the schema
+        run: scripts/migrate/schematest.sh
       # Proves the pipeline itself: good migrations apply, a broken one fails, bad names are
       # refused, two runners apply once, the password stays off command lines.
       - name: Self-test the migration pipeline

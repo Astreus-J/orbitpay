@@ -48,7 +48,7 @@ docker compose --env-file .env -f infrastructure/development/docker-compose.yml 
 
 Both bind to `127.0.0.1` only. Add `--profile api --build` to also run the API container. Stop with `down`, and `down -v` to delete the database volume.
 
-The API never changes the schema. Apply migrations explicitly (there are none yet; the first arrives with E02-03):
+The API never changes the schema. Apply migrations explicitly:
 
 ```bash
 scripts/migrate.sh up
