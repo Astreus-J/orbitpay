@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -76,13 +77,20 @@ type protocolJSON struct {
 	Reference string `json:"reference,omitempty"`
 }
 
+// protocolIn is the request's protocol. It has no omitempty, so that re-encoding a decoded request
+// lists every field the request may carry (see exactNames).
+type protocolIn struct {
+	Kind      string `json:"kind"`
+	Reference string `json:"reference"`
+}
+
 type createIntentRequest struct {
-	Payer       accountJSON  `json:"payer"`
-	Payee       accountJSON  `json:"payee"`
-	Amount      moneyJSON    `json:"amount"`
-	Destination *assetJSON   `json:"destination"`
-	Protocol    protocolJSON `json:"protocol"`
-	ExpiresAt   string       `json:"expires_at"`
+	Payer       accountJSON `json:"payer"`
+	Payee       accountJSON `json:"payee"`
+	Amount      moneyJSON   `json:"amount"`
+	Destination *assetJSON  `json:"destination"`
+	Protocol    protocolIn  `json:"protocol"`
+	ExpiresAt   string      `json:"expires_at"`
 }
 
 // IntentResponse is a payment intent as the API returns it.
@@ -163,7 +171,7 @@ func (h *intentHandlers) create(w http.ResponseWriter, r *http.Request) {
 
 	intent, replayed, err := h.svc.CreateIntent(r.Context(), key, terms)
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, err, "the request could not be completed; it is safe to retry with the same Idempotency-Key")
 		return
 	}
 	body := toResponse(intent)
@@ -193,15 +201,16 @@ func (h *intentHandlers) read(w http.ResponseWriter, r *http.Request) {
 	}
 	intent, err := h.svc.GetIntent(r.Context(), agent, id)
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, err, "the request could not be completed; try again")
 		return
 	}
 	noStore(w)
 	writeJSON(w, http.StatusOK, toResponse(intent))
 }
 
-// fail answers a failure of the engine. Every mapping from a domain error to a problem is here.
-func (h *intentHandlers) fail(w http.ResponseWriter, r *http.Request, err error) {
+// fail answers a failure of the engine. Every mapping from a domain error to a problem is here;
+// internalDetail is what the caller is told when the failure is not theirs.
+func (h *intentHandlers) fail(w http.ResponseWriter, r *http.Request, err error, internalDetail string) {
 	var verr *paymentengine.ValidationError
 	switch {
 	case errors.As(err, &verr):
@@ -218,7 +227,7 @@ func (h *intentHandlers) fail(w http.ResponseWriter, r *http.Request, err error)
 	default:
 		h.log.Error("payment intent request failed", "request_id", w.Header().Get(requestIDHeader), "error", err)
 		noStore(w)
-		writeProblem(w, http.StatusInternalServerError, "internal-error", "the request could not be completed; it is safe to retry with the same Idempotency-Key")
+		writeProblem(w, http.StatusInternalServerError, "internal-error", internalDetail)
 	}
 }
 
@@ -279,13 +288,19 @@ func decodeCreate(w http.ResponseWriter, r *http.Request) (req createIntentReque
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		return req, http.StatusUnsupportedMediaType, "unsupported-media-type", "send the body as application/json"
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxIntentBodyBytes))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(&req)
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxIntentBodyBytes))
 	if err == nil {
-		// One document only.
-		if _, err2 := dec.Token(); !errors.Is(err2, io.EOF) {
-			err = errors.New("trailing data")
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		err = dec.Decode(&req)
+		if err == nil {
+			// One document only.
+			if _, err2 := dec.Token(); !errors.Is(err2, io.EOF) {
+				err = errors.New("trailing data")
+			}
+		}
+		if err == nil && !exactNames(raw, req) {
+			err = errors.New("field names differ in case")
 		}
 	}
 	if err != nil {
@@ -407,4 +422,39 @@ func amountOf(a kernel.Asset, s string, bad func(field, code string)) kernel.Mon
 		return kernel.Money{}
 	}
 	return m
+}
+
+// exactNames reports whether every object key in the body is spelled exactly as the request type
+// names it. encoding/json matches keys without regard to case, so "PAYER" would otherwise be read
+// as "payer" although the contract allows only the documented names. The decoded request is
+// encoded again, which lists every name it can carry, and each key of the original must be among
+// them at the same place.
+func exactNames(raw []byte, req createIntentRequest) bool {
+	canonical, err := json.Marshal(req)
+	if err != nil {
+		return false
+	}
+	var got, want any
+	if json.Unmarshal(raw, &got) != nil || json.Unmarshal(canonical, &want) != nil {
+		return false
+	}
+	return keysWithin(got, want)
+}
+
+func keysWithin(got, want any) bool {
+	g, ok := got.(map[string]any)
+	if !ok {
+		return true
+	}
+	w, ok := want.(map[string]any)
+	if !ok {
+		return true
+	}
+	for k, v := range g {
+		wv, present := w[k]
+		if !present || !keysWithin(v, wv) {
+			return false
+		}
+	}
+	return true
 }

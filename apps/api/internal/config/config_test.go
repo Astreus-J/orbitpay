@@ -134,3 +134,43 @@ func TestPaymentsConfigurationErrors(t *testing.T) {
 		}
 	}
 }
+
+// A secret that is set but yields nothing stops the process: an empty secret volume must not
+// quietly turn the payment API off.
+func TestAnEmptySecretFileIsAnError(t *testing.T) {
+	for name, c := range map[string]struct {
+		env   map[string]string
+		files map[string]string
+		want  string
+	}{
+		"both files empty":    {map[string]string{"ORBITPAY_API_DB_PASSWORD_FILE": "/a", "ORBITPAY_CREDENTIAL_SECRET_FILE": "/b"}, map[string]string{"/a": "", "/b": ""}, "ORBITPAY_API_DB_PASSWORD_FILE"},
+		"a lone newline":      {map[string]string{"ORBITPAY_API_DB_PASSWORD_FILE": "/a", "ORBITPAY_CREDENTIAL_SECRET_FILE": "/b"}, map[string]string{"/a": "\n", "/b": "\r\n"}, "the file is empty"},
+		"only the key's file": {map[string]string{"ORBITPAY_CREDENTIAL_SECRET_FILE": "/b"}, map[string]string{"/b": ""}, "ORBITPAY_CREDENTIAL_SECRET_FILE"},
+		"valid key, empty pw": {map[string]string{"ORBITPAY_API_DB_PASSWORD_FILE": "/a", "ORBITPAY_CREDENTIAL_SECRET": goodKey}, map[string]string{"/a": "\n"}, "ORBITPAY_API_DB_PASSWORD_FILE"},
+	} {
+		cfg, err := LoadWith(env(c.env), files(c.files))
+		if err == nil || !strings.Contains(err.Error(), c.want) || cfg.Payments.Enabled {
+			t.Errorf("%s: payments enabled=%v, err=%v; want an error naming %q", name, cfg.Payments.Enabled, err, c.want)
+		}
+		// The cause is the empty file, not a second, misleading complaint about a missing one.
+		if err != nil && strings.Contains(err.Error(), "is set but") {
+			t.Errorf("%s: the error blames a variable that is set: %v", name, err)
+		}
+	}
+}
+
+// Only the newline at the end of a file is removed; nothing else is changed.
+func TestSecretsAreUsedAsGiven(t *testing.T) {
+	cfg, err := LoadWith(env(map[string]string{
+		"ORBITPAY_API_DB_PASSWORD_FILE": "/a", "ORBITPAY_CREDENTIAL_SECRET": goodKey,
+	}), files(map[string]string{"/a": " pw with spaces \r\n"}))
+	if err != nil || cfg.Payments.DBPassword != " pw with spaces " {
+		t.Errorf("file: password = %q, err = %v", cfg.Payments.DBPassword, err)
+	}
+	cfg, err = LoadWith(env(map[string]string{ //nolint:gosec // a fake password, to prove it is used as given
+		"ORBITPAY_API_DB_PASSWORD": " inline pw ", "ORBITPAY_CREDENTIAL_SECRET": goodKey,
+	}), files(nil))
+	if err != nil || cfg.Payments.DBPassword != " inline pw " {
+		t.Errorf("inline: password = %q, err = %v", cfg.Payments.DBPassword, err)
+	}
+}

@@ -109,21 +109,30 @@ const (
 // NAME; setting both is an error. Error messages name the variable, never its value.
 func loadPayments(get func(key, def string) string, lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (Payments, []error) {
 	var errs []error
+	// A secret comes from NAME_FILE or NAME. It is used as given: only the newline an editor or
+	// `echo` leaves at the end of a file is removed, so a password with spaces in it survives.
+	// A variable that is set and yields nothing is an error, never "not configured": an empty
+	// secret volume must stop the process, not quietly turn the payment API off.
 	secret := func(name string) string {
 		file, hasFile := lookup(name + "_FILE")
-		file = strings.TrimSpace(file)
 		inline, hasInline := lookup(name)
-		inline = strings.TrimSpace(inline)
+		hasFile = hasFile && file != ""
+		hasInline = hasInline && inline != ""
 		switch {
-		case hasFile && file != "" && hasInline && inline != "":
+		case hasFile && hasInline:
 			errs = append(errs, fmt.Errorf("set %s or %s_FILE, not both", name, name))
-		case hasFile && file != "":
+			return ""
+		case hasFile:
 			b, err := readFile(file)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s_FILE: cannot be read", name))
 				return ""
 			}
-			return strings.TrimSpace(string(b))
+			v := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+			if v == "" {
+				errs = append(errs, fmt.Errorf("%s_FILE: the file is empty", name))
+			}
+			return v
 		}
 		return inline
 	}
@@ -132,7 +141,10 @@ func loadPayments(get func(key, def string) string, lookup func(string) (string,
 	key := secret("ORBITPAY_CREDENTIAL_SECRET")
 	switch {
 	case password == "" && key == "":
-		return Payments{}, errs // not configured: the payment API is off
+		// Not configured, unless a variable was set and failed above: that is already an error.
+		return Payments{}, errs
+	case len(errs) > 0:
+		return Payments{}, errs
 	case password == "":
 		errs = append(errs, errors.New("ORBITPAY_CREDENTIAL_SECRET is set but ORBITPAY_API_DB_PASSWORD is not: the payment API needs both"))
 	case key == "":

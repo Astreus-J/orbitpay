@@ -132,6 +132,9 @@ func (s *spec) check(t *testing.T, seen coverage, method, template string, r res
 		t.Errorf("%s %s %d: content type %q is not documented (%v)", method, template, r.StatusCode, ct, keys(content))
 		return
 	}
+	if ct == "application/problem+json" && r.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("%s %s %d: a problem answer must carry Cache-Control: no-store", method, template, r.StatusCode)
+	}
 	var body any
 	if err := json.Unmarshal(r.Body, &body); err != nil {
 		t.Errorf("%s %s %d: the body is not JSON: %q", method, template, r.StatusCode, r.Body)

@@ -1,7 +1,9 @@
 package postgres
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -86,5 +88,14 @@ func TestScrubKeepsThePasswordOut(t *testing.T) {
 	err := scrub(errors.New("failed to connect: password=hunter2 rejected, hunter2"), "hunter2")
 	if strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "failed to connect") {
 		t.Errorf("scrub = %q", err)
+	}
+}
+
+// The scrubbed error still answers errors.Is and errors.As for what the driver returned.
+func TestScrubKeepsTheErrorChain(t *testing.T) {
+	err := fmt.Errorf("connect: %w", context.Canceled)
+	got := scrub(err, "hunter2")
+	if !errors.Is(got, context.Canceled) {
+		t.Errorf("errors.Is lost the cause: %v", got)
 	}
 }

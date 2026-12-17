@@ -396,7 +396,7 @@ components:
       type: object
       additionalProperties: false
       description: >-
-        Fields not listed here are refused. A required field that is missing is reported by the
+        Fields not listed here are refused, and names are matched exactly (`PAYER` is not `payer`). A required field that is missing is reported by the
         validation (`422`), together with every other invalid field.
       required: [payer, payee, amount, destination, protocol, expires_at]
       properties:

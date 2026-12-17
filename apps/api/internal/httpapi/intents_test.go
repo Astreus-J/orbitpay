@@ -580,7 +580,10 @@ func TestStoreFailuresAreInternalErrors(t *testing.T) {
 	e.intents.putErr = nil
 	created := decode[IntentResponse](t, e.post(t, e.agentTok, "k2", e.validBody()))
 	e.intents.getErr = errors.New("read failed")
-	wantProblem(t, e.do(t, http.MethodGet, "/v1/payment-intents/"+created.ID, e.agentTok, nil, nil), http.StatusInternalServerError, "internal-error")
+	p := wantProblem(t, e.do(t, http.MethodGet, "/v1/payment-intents/"+created.ID, e.agentTok, nil, nil), http.StatusInternalServerError, "internal-error")
+	if strings.Contains(p.Detail, "Idempotency-Key") {
+		t.Errorf("a failed read mentions an Idempotency-Key: %q", p.Detail)
+	}
 }
 
 func TestEveryAnswerHasARequestID(t *testing.T) {
@@ -708,5 +711,61 @@ func TestTimesAreUTCWhateverTheClocksZone(t *testing.T) {
 	}
 	if got.CreatedAt != "2026-12-17T12:00:00Z" {
 		t.Errorf("created_at = %q", got.CreatedAt)
+	}
+}
+
+// Names are matched exactly, as the contract says: encoding/json alone would read "PAYER" as
+// "payer".
+func TestFieldNamesAreMatchedExactly(t *testing.T) {
+	e := newIntentEnv(t)
+	rename := func(m map[string]any, from, to string) { m[to] = m[from]; delete(m, from) }
+	for name, mutate := range map[string]func(map[string]any){
+		"top level":  func(b map[string]any) { rename(b, "payer", "PAYER") },
+		"mixed case": func(b map[string]any) { rename(b, "expires_at", "Expires_At") },
+		"nested":     func(b map[string]any) { rename(b["amount"].(map[string]any), "value", "Value") },
+		"deeply nested": func(b map[string]any) {
+			rename(b["amount"].(map[string]any)["asset"].(map[string]any), "decimals", "DECIMALS")
+		},
+		"alongside exact": func(b map[string]any) { b["EXPIRES_AT"] = b["expires_at"] },
+	} {
+		body := e.validBody()
+		mutate(body)
+		p := wantProblem(t, e.post(t, e.agentTok, "case-"+strings.ReplaceAll(name, " ", "-"), body), http.StatusBadRequest, "invalid-request")
+		if strings.Contains(p.Detail, "PAYER") || strings.Contains(p.Detail, "Value") {
+			t.Errorf("%s: the detail repeats the input: %q", name, p.Detail)
+		}
+	}
+	// An empty reference is a documented field and is fine.
+	body := e.validBody()
+	body["protocol"] = map[string]any{"kind": "direct", "reference": ""}
+	if r := e.post(t, e.agentTok, "empty-ref", body); r.StatusCode != http.StatusCreated {
+		t.Errorf("an empty reference: %d %s", r.StatusCode, r.Body)
+	}
+}
+
+// No problem answer may be kept by a cache: not only the ones that carry an intent.
+func TestEveryProblemIsNotCacheable(t *testing.T) {
+	e := newIntentEnv(t)
+	valid, _ := json.Marshal(e.validBody())
+	h := map[string]string{"Content-Type": "application/json", "Idempotency-Key": "nc-1"}
+	created := decode[IntentResponse](t, e.post(t, e.agentTok, "nc-0", e.validBody()))
+	for name, r := range map[string]result{
+		"400 key missing": e.do(t, http.MethodPost, "/v1/payment-intents", e.agentTok, map[string]string{"Content-Type": "application/json"}, valid),
+		"401":             e.do(t, http.MethodGet, "/v1/payment-intents/"+created.ID, "", nil, nil),
+		"404 unknown":     e.do(t, http.MethodGet, "/v1/payment-intents/pi_x", e.agentTok, nil, nil),
+		"404 other agent": e.do(t, http.MethodGet, "/v1/payment-intents/"+created.ID, e.tokenB, nil, nil),
+		"405":             e.do(t, http.MethodDelete, "/v1/payment-intents", e.agentTok, nil, nil),
+		"409": func() result {
+			other := e.validBody()
+			other["amount"].(map[string]any)["value"] = "1"
+			e.post(t, e.agentTok, "nc-9", e.validBody())
+			return e.post(t, e.agentTok, "nc-9", other)
+		}(),
+		"415": e.do(t, http.MethodPost, "/v1/payment-intents", e.agentTok, map[string]string{"Content-Type": "text/plain", "Idempotency-Key": "nc-2"}, valid),
+		"422": e.do(t, http.MethodPost, "/v1/payment-intents", e.agentTok, h, []byte(`{}`)),
+	} {
+		if r.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: Cache-Control = %q", name, r.Header.Get("Cache-Control"))
+		}
 	}
 }

@@ -83,28 +83,49 @@ func Open(ctx context.Context, s ConnSettings) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+// apiNeeds is what the API's login must be able to do, from the grants of the migrations. A login
+// that lacks one passes no request; it is better found at start-up than as a 503 on every call.
+var apiNeeds = []struct{ table, privilege string }{
+	{"access_credentials", "SELECT"},
+	{"core_payment_intents", "SELECT"},
+	{"core_payment_intents", "INSERT"},
+	{"core_idempotency_keys", "SELECT"},
+	{"core_idempotency_keys", "INSERT"},
+	{"core_audit_events", "INSERT"},
+}
+
 // CheckAPIRole fails unless the pool's login is what the API process must run as: a member of
-// orbitpay_api, not a superuser, and without write access to the credentials. It is the
-// start-up check that the database, not only the Go code, limits what a compromised API can do.
+// orbitpay_api that uses its privileges, not a superuser, without write access to the
+// credentials, and able to do what the API does. It is the start-up check that the database, not
+// only the Go code, limits what a compromised API can do.
 func CheckAPIRole(ctx context.Context, pool *pgxpool.Pool) error {
-	var member, super, writes bool
+	var inherits, super, writes bool
 	err := pool.QueryRow(ctx, `
-		SELECT pg_has_role(current_user, 'orbitpay_api', 'member'),
+		SELECT pg_has_role(current_user, 'orbitpay_api', 'usage'),
 		       (SELECT rolsuper FROM pg_roles WHERE rolname = current_user),
 		       has_table_privilege(current_user, 'access_credentials', 'INSERT')
 		    OR has_table_privilege(current_user, 'access_credentials', 'UPDATE')
 		    OR has_table_privilege(current_user, 'access_credentials', 'DELETE')
-		    OR has_table_privilege(current_user, 'access_credentials', 'TRUNCATE')`).Scan(&member, &super, &writes)
+		    OR has_table_privilege(current_user, 'access_credentials', 'TRUNCATE')`).Scan(&inherits, &super, &writes)
 	if err != nil {
 		return fmt.Errorf("postgres: checking the API role: %w", err)
 	}
 	switch {
-	case !member:
-		return errors.New("postgres: the API must connect as a member of orbitpay_api")
+	case !inherits:
+		return errors.New("postgres: the API must connect as a member of orbitpay_api that inherits its privileges (not NOINHERIT)")
 	case super:
 		return errors.New("postgres: the API must not connect as a superuser")
 	case writes:
 		return errors.New("postgres: the API's role can write credentials: it must connect as a plain member of orbitpay_api, not as the owner of the schema")
+	}
+	for _, n := range apiNeeds {
+		var ok bool
+		if err := pool.QueryRow(ctx, `SELECT has_table_privilege(current_user, $1, $2)`, n.table, n.privilege).Scan(&ok); err != nil {
+			return fmt.Errorf("postgres: checking the API role: %w", err)
+		}
+		if !ok {
+			return fmt.Errorf("postgres: the API's role cannot %s %s: has the schema been migrated?", n.privilege, n.table)
+		}
 	}
 	return nil
 }
@@ -114,7 +135,16 @@ func quote(v string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
 }
 
-// scrub keeps the password out of an error, in case a driver ever repeats its configuration.
+// scrub keeps the password out of an error, in case a driver ever repeats its configuration. The
+// error keeps its chain: errors.Is and errors.As still see what the driver returned.
 func scrub(err error, secret string) error {
-	return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), secret, "[redacted]"))
+	return &scrubbed{msg: strings.ReplaceAll(err.Error(), secret, "[redacted]"), err: err}
 }
+
+type scrubbed struct {
+	msg string
+	err error
+}
+
+func (e *scrubbed) Error() string { return e.msg }
+func (e *scrubbed) Unwrap() error { return e.err }

@@ -34,6 +34,8 @@ func writeProblem(w http.ResponseWriter, status int, slug, detail string) {
 
 func writeProblemErrors(w http.ResponseWriter, status int, slug, detail string, errs []FieldError) {
 	w.Header().Set("Content-Type", problemContentType)
+	// An error is about this caller and this moment: nothing may keep it.
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(Problem{
 		Type:      "urn:orbitpay:problem:" + slug,
