@@ -39,4 +39,6 @@ Public behavior changes update the OpenAPI file and docs in the same PR; archite
 
 ## Planned
 
-`govulncheck` and `npm audit` in CI, secret scanning, coverage reporting with thresholds on money, policy and state-machine packages, OpenAPI lint (EPIC-14).
+`govulncheck` and `npm audit` in CI, secret scanning, coverage reporting with thresholds on money, policy and state-machine packages.
+
+OpenAPI lint runs in CI as part of `npm run lint` (Redocly CLI, pinned).

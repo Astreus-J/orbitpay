@@ -153,3 +153,27 @@ func (s *Service) replay(ctx context.Context, key IdempotencyKey, digest Request
 	}
 	return found.Intent, true, nil
 }
+
+// GetIntent returns the intent with the id if it belongs to the agent. An intent of another
+// agent is reported exactly as one that does not exist (ErrIntentNotFound): a caller cannot
+// learn which ids are in use, and an agent can never read another agent's payment.
+//
+// A store failure is returned wrapped and is never ErrIntentNotFound.
+func (s *Service) GetIntent(ctx context.Context, agent, id kernel.ID) (Intent, error) {
+	if err := ctx.Err(); err != nil {
+		return Intent{}, err
+	}
+	if agent.IsZero() || agent.Prefix() != kernel.PrefixAgent || id.IsZero() || id.Prefix() != kernel.PrefixPaymentIntent {
+		return Intent{}, ErrIntentNotFound
+	}
+	found, err := s.store.Get(ctx, id)
+	switch {
+	case errors.Is(err, ErrIntentNotFound):
+		return Intent{}, ErrIntentNotFound
+	case err != nil:
+		return Intent{}, fmt.Errorf("paymentengine: reading intent %s: %w", id, err)
+	case found.AgentID() != agent:
+		return Intent{}, ErrIntentNotFound
+	}
+	return found, nil
+}

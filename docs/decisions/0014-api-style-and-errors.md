@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted for: REST + OpenAPI 3.1, major version in the path, RFC 9457 problem details, request IDs (all implemented and tested). **Idempotency-Key semantics are implemented in the payment engine for intent creation (E02-05) but not yet exposed over HTTP; pagination is Proposed.** Both wait for the first payment endpoint (E02-07).
+Accepted for: REST + OpenAPI 3.1, major version in the path, RFC 9457 problem details, request IDs (all implemented and tested). **`Idempotency-Key` is implemented in the payment engine (E02-05) and exposed by `POST /v1/payment-intents` (E02-07); pagination is Proposed** and waits for the first list endpoint.
 
 ## Context
 

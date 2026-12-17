@@ -36,7 +36,9 @@ services:
       timeout: 3s
       retries: 10
 
-  # The API does not use the database yet; this profile exists to exercise the container image.
+  # The API runs without its payment endpoints here: they need ORBITPAY_API_DB_PASSWORD and
+  # ORBITPAY_CREDENTIAL_SECRET (docs/development/environment-configuration.md), which this profile
+  # does not set. The profile exists to exercise the container image.
   api:
     profiles: ["api"]
     build:

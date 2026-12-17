@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -348,5 +349,57 @@ func TestRevokeFromAClockThatIsBehind(t *testing.T) {
 	// With a sane clock the revocation works.
 	if err := e.ops.RevokeCredential(ctx, issued.Credential.ID, issued.Credential.CreatedAt); err != nil {
 		t.Errorf("revoke at the creation time: %v", err)
+	}
+}
+
+// The API refuses to start as anything but a plain member of orbitpay_api.
+func TestCheckAPIRole(t *testing.T) {
+	e := newCredEnv(t)
+	ctx := context.Background()
+	if err := CheckAPIRole(ctx, e.db.api); err != nil {
+		t.Errorf("the API's login was refused: %v", err)
+	}
+	if err := CheckAPIRole(ctx, e.db.admin); err == nil {
+		t.Error("the owner (a superuser here) was accepted as the API's login")
+	}
+
+	// A member of orbitpay_api that was also granted write access to the credentials is refused.
+	if _, err := e.db.admin.Exec(ctx, `GRANT INSERT ON access_credentials TO orbitpay_api`); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckAPIRole(ctx, e.db.api); err == nil || !strings.Contains(err.Error(), "write credentials") {
+		t.Errorf("a login that can write credentials: err = %v", err)
+	}
+}
+
+// A login that is a member of orbitpay_api but does not inherit its privileges would pass a
+// membership test and then fail every request: it is refused at start-up instead.
+func TestCheckAPIRoleRefusesALoginThatDoesNotInherit(t *testing.T) {
+	e := newCredEnv(t)
+	ctx := context.Background()
+	login := "orbitpay_ni_" + randomHex(t, 6)
+	password := randomHex(t, 16)
+	until := time.Now().UTC().Add(10 * time.Minute).Format("2006-01-02 15:04:05+00")
+	if _, err := e.db.admin.Exec(ctx, fmt.Sprintf("CREATE ROLE %s LOGIN NOINHERIT PASSWORD '%s' VALID UNTIL '%s' IN ROLE orbitpay_api", login, password, until)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = e.db.admin.Exec(context.Background(), "DROP ROLE IF EXISTS "+login) })
+	p := pool(t, ctx, login, password, e.db.name, 1)
+	t.Cleanup(p.Close)
+	if err := CheckAPIRole(ctx, p); err == nil || !strings.Contains(err.Error(), "inherit") {
+		t.Errorf("a NOINHERIT member: err = %v", err)
+	}
+}
+
+// A plain member of the group that was not granted what the API does (here: the schema is not
+// migrated for it) is refused with the privilege that is missing.
+func TestCheckAPIRoleNamesAMissingPrivilege(t *testing.T) {
+	e := newCredEnv(t)
+	ctx := context.Background()
+	if _, err := e.db.admin.Exec(ctx, `REVOKE INSERT ON core_idempotency_keys FROM orbitpay_api`); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckAPIRole(ctx, e.db.api); err == nil || !strings.Contains(err.Error(), "INSERT core_idempotency_keys") {
+		t.Errorf("err = %v; want the missing privilege named", err)
 	}
 }

@@ -42,8 +42,8 @@ release/*  ─▶ PR to main  (merge commit) ─▶ tag vX.Y.Z ─▶ PR main to
 | `docker compose config` | valid |
 | YAML parse of workflows, templates, compose, lint config | valid |
 | `go run ./scripts/docscheck` | ok (links, ADR sections, ADR index) |
-| **Not run:** the workflows on GitHub Actions; OpenAPI schema lint (the tool is not pinned in the repo yet); `shellcheck` on scripts | — |
+| **Not run:** the workflows on GitHub Actions; `shellcheck` on scripts | — |
 
 ## Planned additions (backlog, EPIC-14 and EPIC-01)
 
-`govulncheck`, `npm audit`, dependency review, OpenAPI lint and contract tests, coverage thresholds for money/policy/state packages, an opt-in testnet integration workflow (manual dispatch, no secrets in the repo, testnet keys generated at run time), container image scanning, release automation after a release ADR.
+`govulncheck`, `npm audit`, dependency review, coverage thresholds for money/policy/state packages, an opt-in testnet integration workflow (manual dispatch, no secrets in the repo, testnet keys generated at run time), container image scanning, release automation after a release ADR.
