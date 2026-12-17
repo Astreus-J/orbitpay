@@ -8,6 +8,7 @@ COPY go.mod go.sum* ./
 RUN go mod download
 COPY apps ./apps
 COPY services ./services
+COPY adapters ./adapters
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/orbitpay-api ./apps/api
 

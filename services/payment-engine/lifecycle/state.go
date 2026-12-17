@@ -9,7 +9,10 @@
 // See docs/architecture/payment-lifecycle.md and ADR-0009.
 package lifecycle
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // State is the position of a payment in its lifecycle.
 type State string
@@ -105,10 +108,15 @@ func CanTransition(r Route, from, to State) bool {
 	return false
 }
 
-// Transition returns to if the move is allowed, and an error otherwise.
+// ErrIllegalTransition is wrapped by the error Transition returns for a move the table does
+// not allow.
+var ErrIllegalTransition = errors.New("lifecycle: illegal transition")
+
+// Transition returns to if the move is allowed, and an error that matches
+// ErrIllegalTransition otherwise.
 func Transition(r Route, from, to State) (State, error) {
 	if !CanTransition(r, from, to) {
-		return from, fmt.Errorf("lifecycle: transition %s -> %s is not allowed on route %s", from, to, r)
+		return from, fmt.Errorf("%w: %s -> %s is not allowed on route %s", ErrIllegalTransition, from, to, r)
 	}
 	return to, nil
 }

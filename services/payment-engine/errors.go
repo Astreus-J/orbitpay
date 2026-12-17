@@ -32,6 +32,14 @@ var (
 // already stored.
 var ErrIntentExists = errors.New("paymentengine: intent already exists")
 
+// ErrIntentNotFound is returned by an IntentStore when no intent has the id.
+var ErrIntentNotFound = errors.New("paymentengine: intent not found")
+
+// ErrStateConflict is returned by IntentStore.Transition when the stored state is no longer
+// the state the caller saw: somebody else moved the intent first. Nothing was written. The
+// caller reads the intent again and decides whether its move still makes sense.
+var ErrStateConflict = errors.New("paymentengine: the intent is no longer in the expected state")
+
 // Violation is one problem with one field of the terms.
 type Violation struct {
 	// Field is the name of the offending field, such as "amount" or "payee.address".
