@@ -8,8 +8,9 @@
 //     key or a seed (a seed in a test is a key in the repository), no accessor for the private
 //     part, and printing the signer, formatting it or encoding it shows only its address. The
 //     package imports nothing that writes to disk, the network or a log.
-//   - It signs for testnet only, and refuses a payload that looks like mainnet even when asked for
-//     testnet: a test must not be one wrong constant away from signing a real payment.
+//   - It signs for testnet only, and refuses a payload that looks like it is for another network
+//     (mainnet, futurenet, an EVM chain id...) even when asked for testnet: a test must not be one
+//     wrong constant away from signing a real payment.
 //   - Production code must never import it. A depguard rule and a test over every source file in the
 //     module enforce that; only _test.go files and this package may.
 package signertest
@@ -22,6 +23,8 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"regexp"
+	"strings"
 
 	"github.com/Astreus-J/orbitpay/services/kernel"
 	"github.com/Astreus-J/orbitpay/services/payment-engine/chain"
@@ -36,21 +39,34 @@ const MaxPayload = 1 << 20
 const mainnetPassphrase = "Public Global Stellar Network ; September 2015"
 
 // Signer is a test signer for one generated testnet account. It is safe for concurrent use.
+//
+// The private key is not a field: it is captured by a closure. Format, String and MarshalJSON keep
+// it out of anything that can call them, but fmt cannot call methods on an unexported field and
+// prints it by reflection, and even a pointer to a struct holding the key is dumped when the verb
+// does not fit (%s). A function value is printed as an address whatever the verb, and reflection
+// cannot read what a closure captured, so a struct that holds a Signer in a field of its own,
+// printed or logged, shows no key.
 type Signer struct {
-	key     ed25519.PrivateKey
+	signFn  func(payload []byte) []byte
+	public  ed25519.PublicKey
 	account chain.Account
 }
 
 var _ signer.Signer = (*Signer)(nil)
 
 // New generates a key and returns the signer for the account it makes.
-func New() (*Signer, error) {
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+func New() (*Signer, error) { return fromRandom(rand.Reader) }
+
+// fromRandom is New with the source of randomness chosen, so a test can know the key it must not
+// see printed. Nothing outside the package can reach it.
+func fromRandom(r io.Reader) (*Signer, error) {
+	pub, key, err := ed25519.GenerateKey(r)
 	if err != nil {
 		return nil, fmt.Errorf("signertest: generating a key: %w", err)
 	}
 	return &Signer{
-		key:     key,
+		signFn:  func(payload []byte) []byte { return ed25519.Sign(key, payload) },
+		public:  pub,
 		account: chain.Account{Network: kernel.StellarTestnet, Address: stellarAddress(pub)},
 	}, nil
 }
@@ -61,7 +77,7 @@ func (s *Signer) Account() chain.Account { return s.account }
 
 // PublicKey is the public half of the key, for verifying what it signed.
 func (s *Signer) PublicKey() ed25519.PublicKey {
-	return append(ed25519.PublicKey(nil), s.key.Public().(ed25519.PublicKey)...)
+	return append(ed25519.PublicKey(nil), s.public...)
 }
 
 // SignTransaction implements signer.Signer.
@@ -86,26 +102,54 @@ func (s *Signer) sign(ctx context.Context, req signer.Request) (chain.Signature,
 		return chain.Signature{}, signer.ErrUnknownAccount
 	case len(req.Payload) == 0 || len(req.Payload) > MaxPayload:
 		return chain.Signature{}, fmt.Errorf("%w: the payload is empty or too large", signer.ErrRefused)
-	case looksLikeMainnet(req.Payload):
-		return chain.Signature{}, fmt.Errorf("%w: the payload looks like mainnet", signer.ErrRefused)
+	case looksForeign(req.Payload):
+		return chain.Signature{}, fmt.Errorf("%w: the payload looks like it is for another network", signer.ErrRefused)
 	}
-	return chain.Signature{Account: s.account, Data: ed25519.Sign(s.key, req.Payload)}, nil
+	return chain.Signature{Account: s.account, Data: s.signFn(req.Payload)}, nil
 }
 
-// mainnetText are the words that make a payload look like it is for a real network; they are
+// foreignText are the words that make a payload look like it is for a real network; they are
 // matched without regard to case. A testnet payload that happens to carry one is refused too: a
 // test signer fails closed.
-var mainnetText = [][]byte{[]byte("public global stellar network"), []byte("pubnet"), []byte("mainnet")}
+var foreignText = [][]byte{[]byte("public global stellar network"), []byte("pubnet"), []byte("mainnet")}
 
-var mainnetHash = sha256.Sum256([]byte(mainnetPassphrase))
+// Stellar signature payloads start with the SHA-256 of the network passphrase. The testnet one is
+// not here: it is the one network this signer signs for.
+var foreignHashes = [][32]byte{
+	sha256.Sum256([]byte(mainnetPassphrase)),
+	sha256.Sum256([]byte("Test SDF Future Network ; October 2022")),
+	sha256.Sum256([]byte("Standalone Network ; February 2017")),
+}
 
-func looksLikeMainnet(payload []byte) bool {
-	if bytes.Contains(payload, mainnetHash[:]) {
-		return true
+const testnetPassphrase = "Test SDF Network ; September 2015"
+
+// networkID is a CAIP-2 chain id as it appears in a payload: a namespace of 3 to 8 lowercase
+// characters, a colon and a reference. stellar:testnet is the only one that may appear.
+var networkID = regexp.MustCompile(`[a-z][-a-z0-9]{2,7}:[-_a-zA-Z0-9]{1,32}`)
+
+// looksForeign reports whether a payload looks like it is for a network other than the Stellar
+// testnet: it names another network, carries another network's passphrase text or hash, or uses
+// mainnet wording. It reads text and hashes and is not a parser, so it fails closed. A payload that
+// hides its network in another encoding gets past it, which is why the Network in the request,
+// not the payload, is what decides.
+func looksForeign(payload []byte) bool {
+	for _, h := range foreignHashes {
+		if bytes.Contains(payload, h[:]) {
+			return true
+		}
 	}
 	lower := bytes.ToLower(payload)
-	for _, m := range mainnetText {
+	for _, m := range foreignText {
 		if bytes.Contains(lower, m) {
+			return true
+		}
+	}
+	// Any passphrase in the payload must be the testnet one.
+	if rest := bytes.ReplaceAll(lower, []byte(strings.ToLower(testnetPassphrase)), nil); bytes.Contains(rest, []byte("network ;")) {
+		return true
+	}
+	for _, id := range networkID.FindAll(payload, -1) {
+		if string(id) != string(kernel.StellarTestnet) {
 			return true
 		}
 	}

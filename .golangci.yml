@@ -31,7 +31,7 @@ linters:
         no-test-signer-in-production:
           files:
             - "!$test"
-            - "!**/signer/signertest/**"
+            - "!**/services/payment-engine/signer/signertest/**"
           deny:
             - pkg: github.com/Astreus-J/orbitpay/services/payment-engine/signer/signertest
               desc: the test signer is for _test.go files only; production code asks a Signer it is given

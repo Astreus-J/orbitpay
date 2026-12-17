@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/base64"
@@ -35,6 +36,24 @@ func newSigner(t testing.TB) *Signer {
 
 func req(s *Signer, payload string) signer.Request {
 	return signer.Request{Network: kernel.StellarTestnet, Account: s.Account(), Payload: []byte(payload)}
+}
+
+// newKnown is a signer whose private key the test knows, to look for it in whatever gets printed.
+func newKnown(t testing.TB) (*Signer, ed25519.PrivateKey) {
+	t.Helper()
+	seed := make([]byte, ed25519.SeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		t.Fatal(err)
+	}
+	s, err := fromRandom(bytes.NewReader(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := ed25519.NewKeyFromSeed(seed)
+	if !bytes.Equal(key.Public().(ed25519.PublicKey), s.PublicKey()) {
+		t.Fatal("the key the test derived is not the signer's")
+	}
+	return s, key
 }
 
 const testnetPayload = `{"v":1,"network":"stellar:testnet","source":"G","payee":"G2","asset":"USDC","amount":250}`
@@ -128,13 +147,25 @@ func TestRefusesAnythingButTestnet(t *testing.T) {
 func TestRefusesAPayloadThatLooksLikeMainnetEvenForTestnet(t *testing.T) {
 	s := newSigner(t)
 	hash := sha256.Sum256([]byte(mainnetPassphrase))
+	futureHash := sha256.Sum256([]byte("Test SDF Future Network ; October 2022"))
+	standaloneHash := sha256.Sum256([]byte("Standalone Network ; February 2017"))
 	for name, payload := range map[string][]byte{
-		"the passphrase":         []byte(`{"passphrase":"Public Global Stellar Network ; September 2015"}`),
-		"the passphrase in caps": []byte("PUBLIC GLOBAL STELLAR NETWORK"),
-		"the CAIP id":            []byte(`{"network":"stellar:pubnet"}`),
-		"the word":               []byte(`{"note":"Mainnet payment"}`),
-		"its hash at the start":  append(append([]byte(nil), hash[:]...), []byte("envelope")...),
-		"its hash in the middle": append(append([]byte("xx"), hash[:]...), []byte("yy")...),
+		"the passphrase":          []byte(`{"passphrase":"Public Global Stellar Network ; September 2015"}`),
+		"the passphrase in caps":  []byte("PUBLIC GLOBAL STELLAR NETWORK"),
+		"the CAIP id":             []byte(`{"network":"stellar:pubnet"}`),
+		"the word":                []byte(`{"note":"Mainnet payment"}`),
+		"its hash at the start":   append(append([]byte(nil), hash[:]...), []byte("envelope")...),
+		"its hash in the middle":  append(append([]byte("xx"), hash[:]...), []byte("yy")...),
+		"another CAIP-2 chain id": []byte(`{"network":"eip155:1","to":"0xabc"}`),
+		"a test id with a suffix": []byte(`{"network":"stellar:testnet2"}`),
+		"anything shaped like a chain id (fails closed)": []byte(`{"memo":"order:42"}`),
+		"a solana id":                        []byte(`{"chain":"solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"}`),
+		"futurenet passphrase":               []byte(`{"passphrase":"Test SDF Future Network ; October 2022"}`),
+		"standalone passphrase":              []byte(`{"passphrase":"Standalone Network ; February 2017"}`),
+		"futurenet hash":                     append(append([]byte("xx"), futureHash[:]...), 'y'),
+		"standalone hash":                    append([]byte("x"), standaloneHash[:]...),
+		"testnet next to pubnet":             []byte(`{"a":"stellar:testnet","b":"stellar:pubnet"}`),
+		"testnet next to another passphrase": []byte("Test SDF Network ; September 2015 and Test SDF Future Network ; October 2022"),
 	} {
 		r := req(s, "")
 		r.Payload = payload
@@ -143,9 +174,15 @@ func TestRefusesAPayloadThatLooksLikeMainnetEvenForTestnet(t *testing.T) {
 			t.Errorf("%s: sig %v, err %v; want ErrRefused and nothing signed", name, sig, err)
 		}
 	}
-	// The testnet passphrase is fine.
-	if _, err := s.SignTransaction(bg, req(s, "Test SDF Network ; September 2015")); err != nil {
-		t.Errorf("the testnet passphrase was refused: %v", err)
+	// What belongs to testnet is fine, however much of it there is.
+	for _, ok := range []string{
+		"Test SDF Network ; September 2015",
+		"test sdf network ; september 2015 twice: Test SDF Network ; September 2015",
+		`{"network":"stellar:testnet","at":"2026-12-17T10:30:00Z","memo":"order 42","url":"https://example.test/a:b"}`,
+	} {
+		if _, err := s.SignTransaction(bg, req(s, ok)); err != nil {
+			t.Errorf("%q was refused: %v", ok, err)
+		}
 	}
 }
 
@@ -217,9 +254,9 @@ func TestConcurrentSigningIsSafe(t *testing.T) {
 // --- the key never shows ---
 
 // leaks reports every encoding of the private key (or its seed) found in out.
-func leaks(s *Signer, out string) []string {
+func leaks(key ed25519.PrivateKey, out string) []string {
 	var found []string
-	forms := map[string][]byte{"private key": s.key, "seed": s.key.Seed()}
+	forms := map[string][]byte{"private key": key, "seed": key.Seed()}
 	for name, k := range forms {
 		for enc, text := range map[string]string{
 			"hex":       hex.EncodeToString(k),
@@ -228,6 +265,7 @@ func leaks(s *Signer, out string) []string {
 			"base64url": base64.RawURLEncoding.EncodeToString(k),
 			"base32":    base32.StdEncoding.EncodeToString(k),
 			"%v bytes":  fmt.Sprintf("%v", []byte(k)),
+			"go syntax": strings.TrimPrefix(fmt.Sprintf("%#v", []byte(k)), "[]byte"),
 		} {
 			if strings.Contains(out, text) {
 				found = append(found, name+" as "+enc)
@@ -241,7 +279,7 @@ func leaks(s *Signer, out string) []string {
 }
 
 func TestThePrivateKeyNeverShowsWhenTheSignerIsPrinted(t *testing.T) {
-	s := newSigner(t)
+	s, key := newKnown(t)
 	type holder struct {
 		Name   string
 		Signer *Signer
@@ -263,7 +301,7 @@ func TestThePrivateKeyNeverShowsWhenTheSignerIsPrinted(t *testing.T) {
 		"text log":       logText.String(), "json log": logJSON.String(), "json": string(j1) + string(j2),
 	}
 	for name, out := range outputs {
-		if f := leaks(s, out); len(f) > 0 {
+		if f := leaks(key, out); len(f) > 0 {
 			t.Errorf("%s shows the key: %v", name, f)
 		}
 		if name != "%T" && !strings.Contains(out, s.Account().Address) && name != "%d" && name != "%x" && name != "%q" {
@@ -271,17 +309,40 @@ func TestThePrivateKeyNeverShowsWhenTheSignerIsPrinted(t *testing.T) {
 		}
 	}
 	// The check itself can fail: a plain print of the key is caught.
-	if len(leaks(s, fmt.Sprintf("%x", []byte(s.key)))) == 0 {
+	if len(leaks(key, fmt.Sprintf("%x", []byte(key)))) == 0 {
 		t.Error("the leak check does not see a leaked key")
 	}
 }
 
 func TestSignaturesAndRefusalsNeverCarryTheKey(t *testing.T) {
-	s := newSigner(t)
+	s, key := newKnown(t)
 	sig, _ := s.SignTransaction(bg, req(s, testnetPayload))
 	_, refused := s.SignTransaction(bg, req(s, "pubnet"))
 	for name, out := range map[string]string{"signature": fmt.Sprintf("%+v", sig), "refusal": refused.Error()} {
-		if f := leaks(s, out); len(f) > 0 {
+		if f := leaks(key, out); len(f) > 0 {
+			t.Errorf("%s shows the key: %v", name, f)
+		}
+	}
+}
+
+// fmt cannot call methods on an unexported field and prints it by reflection, so a struct that
+// holds a Signer in a field of its own is the case Format alone does not cover.
+func TestThePrivateKeyNeverShowsWhenTheSignerIsInAnUnexportedField(t *testing.T) {
+	s, key := newKnown(t)
+	type byValue struct{ inner Signer }
+	type byPointer struct{ inner *Signer }
+	type nested struct{ in byValue }
+	var logText, logJSON bytes.Buffer
+	slog.New(slog.NewTextHandler(&logText, nil)).Info("x", "v", byValue{*s}, "p", byPointer{s}, "n", nested{byValue{*s}})
+	slog.New(slog.NewJSONHandler(&logJSON, nil)).Info("x", "v", byValue{*s}, "p", byPointer{s}, "n", nested{byValue{*s}})
+	outputs := map[string]string{"text log": logText.String(), "json log": logJSON.String()}
+	for _, v := range []any{byValue{*s}, byPointer{s}, nested{byValue{*s}}, []Signer{*s}, map[string]Signer{"k": *s}, [1]Signer{*s}} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%x", "%d"} {
+			outputs[fmt.Sprintf("%T %s", v, verb)] = fmt.Sprintf(verb, v)
+		}
+	}
+	for name, out := range outputs {
+		if f := leaks(key, out); len(f) > 0 {
 			t.Errorf("%s shows the key: %v", name, f)
 		}
 	}
