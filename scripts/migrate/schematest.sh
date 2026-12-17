@@ -18,7 +18,9 @@ user="${ORBITPAY_DB_USER:-orbitpay}"
 psql_cmd="${PSQL:-psql}"
 db="orbitpay_schematest_$$"
 login="orbitpay_schematest_$$"
-login_password="schematest-throwaway"
+# A fresh random password per run, and a role that expires: if this script is killed before it can
+# drop the role, nobody can log in as it for long, and nobody can guess the password.
+login_password="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 created_db=0
 created_role=0
 failures=0
@@ -57,7 +59,7 @@ owner postgres -Atq -c "CREATE DATABASE $db" >/dev/null
 created_db=1
 
 # 1. The real migrations apply to a fresh database, and a second run changes nothing.
-want="$(find db/migrations -name '*.up.sql' | wc -l | tr -d ' ')"
+want="$(find "${ORBITPAY_MIGRATIONS_DIR:-db/migrations}" -name '*.up.sql' | wc -l | tr -d ' ')"
 check "the migrations apply to a fresh database" "$(if ORBITPAY_DB_NAME="$db" scripts/migrate.sh up </dev/null >/dev/null 2>&1; then echo ok; else echo no; fi)"
 check "a second run changes nothing" "$(if ORBITPAY_DB_NAME="$db" scripts/migrate.sh up </dev/null >/dev/null 2>&1; then echo ok; else echo no; fi)"
 check "all $want migrations are recorded, clean" "$([ "$(owner "$db" -Atq -c 'select version || dirty::text from schema_migrations')" = "${want}false" ] && echo ok || echo no)"
@@ -84,8 +86,9 @@ done
 check "every constraint is named in db/tests/schema.sql${untested:+ (missing:$untested)}" "$([ -z "$untested" ] && echo ok || echo no)"
 
 # 3. Connect as a login user that is a member of the API role, the way the API will.
-owner postgres -Atq -c "CREATE ROLE $login LOGIN PASSWORD '$login_password' IN ROLE orbitpay_api" >/dev/null
+# The statement goes in on stdin, so the password is on no command line.
 created_role=1
+printf "CREATE ROLE %s LOGIN PASSWORD '%s' VALID UNTIL '%s' IN ROLE orbitpay_api;\n" "$login" "$login_password" "$(owner postgres -Atq -c "SELECT (now() + interval '10 minutes')::text")" | owner postgres -Atq -v ON_ERROR_STOP=1 >/dev/null
 as_api() { psql_as "$login" "$login_password" "$db" -Atq -v ON_ERROR_STOP=1 -c "$1"; }
 refused() { # refused STATEMENT: must fail with "permission denied" or an append-only refusal
 	as_api "$1" 2>&1 | grep -q -e 'permission denied' -e 'must be owner'

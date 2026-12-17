@@ -1,7 +1,7 @@
 -- core_payment_intents: the PaymentIntent aggregate (docs/architecture/domain-model.md).
 --
 -- Terms are immutable by privilege: the API role may INSERT a row and UPDATE only state and
--- updated_at. Amounts are integers in the smallest unit of the asset (bigint is the range of
+-- updated_at, and a trigger lets the state change only along the lifecycle. Amounts are integers in the smallest unit of the asset (bigint is the range of
 -- kernel.Money). There is no column for key material: only addresses are stored.
 CREATE TABLE core_payment_intents (
 	id                   text        NOT NULL,
@@ -78,6 +78,58 @@ CREATE TABLE core_payment_intents (
 	CONSTRAINT core_payment_intents_expires_after_creation CHECK (expires_at > created_at),
 	CONSTRAINT core_payment_intents_updated_not_before_creation CHECK (updated_at >= created_at)
 );
+
+-- The database is the second line behind lifecycle.Transition (services/payment-engine/lifecycle),
+-- not a replacement: a new intent starts in REQUESTED, a terminal intent (VERIFIED, FAILED) never
+-- changes again, and a state changes only along the lifecycle table of its route (any other state
+-- may fail). A bug, or a compromised API process, cannot write VERIFIED or reopen a payment.
+-- The pairs below mirror the lifecycle table; a Go test compares them with it.
+CREATE FUNCTION core_payment_intents_guard_state() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF TG_OP = 'INSERT' THEN
+		IF NEW.state <> 'REQUESTED' THEN
+			RAISE EXCEPTION 'a new payment intent starts in REQUESTED, not in %', NEW.state
+				USING ERRCODE = 'check_violation', CONSTRAINT = 'core_payment_intents_guard_state';
+		END IF;
+		RETURN NEW;
+	END IF;
+
+	IF OLD.state IN ('VERIFIED', 'FAILED') THEN
+		RAISE EXCEPTION 'payment intent % is % and a terminal state is final', OLD.id, OLD.state
+			USING ERRCODE = 'check_violation', CONSTRAINT = 'core_payment_intents_guard_state';
+	END IF;
+	IF NEW.state = OLD.state OR NEW.state = 'FAILED' THEN
+		RETURN NEW;
+	END IF;
+	IF NOT EXISTS (
+		SELECT 1
+		FROM (VALUES
+			('SINGLE_CHAIN', 'REQUESTED', 'AUTHORIZED'),
+			('SINGLE_CHAIN', 'AUTHORIZED', 'SUBMITTED'),
+			('SINGLE_CHAIN', 'SUBMITTED', 'SOURCE_CHAIN_CONFIRMED'),
+			('SINGLE_CHAIN', 'SOURCE_CHAIN_CONFIRMED', 'VERIFIED'),
+			('CROSS_CHAIN', 'REQUESTED', 'AUTHORIZED'),
+			('CROSS_CHAIN', 'AUTHORIZED', 'SUBMITTED'),
+			('CROSS_CHAIN', 'SUBMITTED', 'SOURCE_CHAIN_CONFIRMED'),
+			('CROSS_CHAIN', 'SOURCE_CHAIN_CONFIRMED', 'MESSAGE_DELIVERED'),
+			('CROSS_CHAIN', 'SOURCE_CHAIN_CONFIRMED', 'DESTINATION_CHAIN_SETTLED'),
+			('CROSS_CHAIN', 'MESSAGE_DELIVERED', 'DESTINATION_CHAIN_SETTLED'),
+			('CROSS_CHAIN', 'DESTINATION_CHAIN_SETTLED', 'VERIFIED')
+		) AS allowed (route_kind, from_state, to_state)
+		WHERE allowed.route_kind = OLD.route_kind AND allowed.from_state = OLD.state AND allowed.to_state = NEW.state
+	) THEN
+		RAISE EXCEPTION 'payment intent %: % to % is not a transition of route %', OLD.id, OLD.state, NEW.state, OLD.route_kind
+			USING ERRCODE = 'check_violation', CONSTRAINT = 'core_payment_intents_guard_state';
+	END IF;
+	RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER core_payment_intents_guard_state
+	BEFORE INSERT OR UPDATE ON core_payment_intents
+	FOR EACH ROW EXECUTE FUNCTION core_payment_intents_guard_state();
 
 GRANT SELECT, INSERT ON core_payment_intents TO orbitpay_api;
 -- The only columns that change after creation. Everything else is a term of the payment.

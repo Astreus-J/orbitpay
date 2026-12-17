@@ -7,7 +7,13 @@
 DO $$
 BEGIN
 	IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orbitpay_api') THEN
-		CREATE ROLE orbitpay_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+		-- Roles belong to the cluster, not to a database: two migrations that run at the same moment
+		-- on two databases can both get here, and the second CREATE ROLE then fails.
+		BEGIN
+			CREATE ROLE orbitpay_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+		EXCEPTION WHEN duplicate_object OR unique_violation THEN
+			NULL;
+		END;
 	END IF;
 END
 $$;

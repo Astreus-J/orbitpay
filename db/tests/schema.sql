@@ -86,6 +86,30 @@ CREATE FUNCTION t_intent(
 		p_proto, p_ref, p_expires, p_created, p_updated)
 $$;
 
+-- t_at: an intent of the given route, walked through legal moves to the given state.
+CREATE FUNCTION t_at(p_id text, p_route text, p_state text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+	path text[];
+	s text;
+BEGIN
+	IF p_route = 'SINGLE_CHAIN' THEN
+		PERFORM t_intent(p_id => p_id);
+		path := ARRAY['AUTHORIZED', 'SUBMITTED', 'SOURCE_CHAIN_CONFIRMED', 'VERIFIED'];
+	ELSE
+		PERFORM t_intent(p_id => p_id, p_route => 'CROSS_CHAIN', p_dst_net => 'eip155:11155111', p_dst_asset => 'USDC:0xabc', p_dst_dec => 6, p_payee => '0xPAYEE');
+		path := ARRAY['AUTHORIZED', 'SUBMITTED', 'SOURCE_CHAIN_CONFIRMED', 'MESSAGE_DELIVERED', 'DESTINATION_CHAIN_SETTLED', 'VERIFIED'];
+	END IF;
+	IF p_state = 'FAILED' THEN
+		UPDATE core_payment_intents SET state = 'FAILED' WHERE id = p_id;
+		RETURN;
+	END IF;
+	IF p_state = 'REQUESTED' THEN RETURN; END IF;
+	FOREACH s IN ARRAY path LOOP
+		UPDATE core_payment_intents SET state = s WHERE id = p_id;
+		EXIT WHEN s = p_state;
+	END LOOP;
+END $$;
+
 CREATE FUNCTION t_key(p_agent text, p_key text, p_intent text, p_digest text DEFAULT repeat('a', 64))
 RETURNS void LANGUAGE sql AS $$
 	INSERT INTO core_idempotency_keys (agent_id, idempotency_key, request_digest, intent_id, created_at)
@@ -109,18 +133,82 @@ SELECT t_ok('a valid cross-chain intent is accepted', $$SELECT t_intent(p_id => 
 	p_dst_net => 'eip155:11155111', p_dst_asset => 'USDC:0xabc', p_dst_dec => 6, p_payee => '0xPAYEE')$$);
 SELECT t_ok('an x402 intent with a reference', $$SELECT t_intent(p_id => t_pid('e'), p_proto => 'x402', p_ref => 'req-1')$$);
 
--- Every lifecycle state is accepted, and nothing else.
+-- A new intent starts in REQUESTED; the trigger refuses every other state.
+DO $$
+DECLARE s text;
+BEGIN
+	FOREACH s IN ARRAY ARRAY['AUTHORIZED','SUBMITTED','SOURCE_CHAIN_CONFIRMED','MESSAGE_DELIVERED','DESTINATION_CHAIN_SETTLED','VERIFIED','FAILED','BOGUS'] LOOP
+		PERFORM t_expect('a new intent in ' || s || ' is refused', '23514', 'core_payment_intents_guard_state', format('SELECT t_intent(p_id => t_pid(%L), p_state => %L)', 'z', s));
+	END LOOP;
+END $$;
+
+-- The check constraint is the second layer: with the trigger off it alone limits the state to the
+-- eight lifecycle states.
+ALTER TABLE core_payment_intents DISABLE TRIGGER core_payment_intents_guard_state;
 DO $$
 DECLARE s text; i int := 0;
 BEGIN
 	FOREACH s IN ARRAY ARRAY['REQUESTED','AUTHORIZED','SUBMITTED','SOURCE_CHAIN_CONFIRMED','MESSAGE_DELIVERED','DESTINATION_CHAIN_SETTLED','VERIFIED','FAILED'] LOOP
 		i := i + 1;
-		PERFORM t_ok('state ' || s || ' is accepted', format('SELECT t_intent(p_id => t_pid(%L), p_state => %L)', substr('fghijklm', i, 1), s));
+		PERFORM t_ok('state ' || s || ' passes the check constraint', format('SELECT t_intent(p_id => t_pid(%L), p_state => %L)', substr('fghijklm', i, 1), s));
 	END LOOP;
 END $$;
 SELECT t_expect('an unknown state is refused', '23514', 'core_payment_intents_state_valid', $$SELECT t_intent(p_id => t_pid('z'), p_state => 'BOGUS')$$);
 SELECT t_expect('a state in lower case is refused', '23514', 'core_payment_intents_state_valid', $$SELECT t_intent(p_id => t_pid('z'), p_state => 'requested')$$);
 SELECT t_expect('PENDING_APPROVAL is not a state', '23514', 'core_payment_intents_state_valid', $$SELECT t_intent(p_id => t_pid('z'), p_state => 'PENDING_APPROVAL')$$);
+ALTER TABLE core_payment_intents ENABLE TRIGGER core_payment_intents_guard_state;
+
+-- Every move of every route, against the lifecycle table (docs/architecture/payment-lifecycle.md):
+-- a state changes only along it, any non-terminal state may fail, a terminal state never changes.
+DO $$
+DECLARE
+	legal text[] := ARRAY[
+		'SINGLE_CHAIN:REQUESTED:AUTHORIZED', 'SINGLE_CHAIN:AUTHORIZED:SUBMITTED',
+		'SINGLE_CHAIN:SUBMITTED:SOURCE_CHAIN_CONFIRMED', 'SINGLE_CHAIN:SOURCE_CHAIN_CONFIRMED:VERIFIED',
+		'CROSS_CHAIN:REQUESTED:AUTHORIZED', 'CROSS_CHAIN:AUTHORIZED:SUBMITTED',
+		'CROSS_CHAIN:SUBMITTED:SOURCE_CHAIN_CONFIRMED', 'CROSS_CHAIN:SOURCE_CHAIN_CONFIRMED:MESSAGE_DELIVERED',
+		'CROSS_CHAIN:SOURCE_CHAIN_CONFIRMED:DESTINATION_CHAIN_SETTLED', 'CROSS_CHAIN:MESSAGE_DELIVERED:DESTINATION_CHAIN_SETTLED',
+		'CROSS_CHAIN:DESTINATION_CHAIN_SETTLED:VERIFIED'];
+	states text[] := ARRAY['REQUESTED','AUTHORIZED','SUBMITTED','SOURCE_CHAIN_CONFIRMED','MESSAGE_DELIVERED','DESTINATION_CHAIN_SETTLED','VERIFIED','FAILED'];
+	routes text[] := ARRAY['SINGLE_CHAIN','CROSS_CHAIN'];
+	r int; f int; t int; v_route text; v_from text; v_to text; v_id text;
+	should boolean; did boolean; cname text; n int := 0;
+BEGIN
+	FOR r IN 1..2 LOOP
+		FOR f IN 1..8 LOOP
+			v_route := routes[r];
+			v_from := states[f];
+			CONTINUE WHEN v_route = 'SINGLE_CHAIN' AND v_from IN ('MESSAGE_DELIVERED', 'DESTINATION_CHAIN_SETTLED');
+			FOR t IN 1..8 LOOP
+				v_to := states[t];
+				v_id := 'pi_' || repeat('t', 23) || chr(96 + r) || chr(96 + f) || chr(96 + t);
+				PERFORM t_at(v_id, v_route, v_from);
+				should := v_from NOT IN ('VERIFIED', 'FAILED')
+					AND (v_to = v_from OR v_to = 'FAILED' OR (v_route || ':' || v_from || ':' || v_to) = ANY (legal));
+				BEGIN
+					UPDATE core_payment_intents SET state = v_to WHERE id = v_id;
+					did := true;
+				EXCEPTION WHEN check_violation THEN
+					did := false;
+					GET STACKED DIAGNOSTICS cname = CONSTRAINT_NAME;
+					IF cname IS DISTINCT FROM 'core_payment_intents_guard_state' THEN
+						RAISE EXCEPTION 'FAIL  %: % to % was refused by % instead of the guard', v_route, v_from, v_to, cname;
+					END IF;
+				END;
+				IF did <> should THEN
+					RAISE EXCEPTION 'FAIL  %: % to % % but should have been %', v_route, v_from, v_to,
+						CASE WHEN did THEN 'was allowed' ELSE 'was refused' END, CASE WHEN should THEN 'allowed' ELSE 'refused' END;
+				END IF;
+				n := n + 1;
+			END LOOP;
+		END LOOP;
+	END LOOP;
+	RAISE NOTICE 'ok    all % moves between states behave as the lifecycle table says', n;
+END $$;
+SELECT t_ok('a legal walk: REQUESTED to VERIFIED, single-chain', $$SELECT t_at(t_pid('s'), 'SINGLE_CHAIN', 'VERIFIED')$$);
+SELECT t_ok('a legal walk: REQUESTED to VERIFIED, cross-chain', $$SELECT t_at(t_pid('u'), 'CROSS_CHAIN', 'VERIFIED')$$);
+SELECT t_expect('a verified intent cannot go back to REQUESTED', '23514', 'core_payment_intents_guard_state', $$UPDATE core_payment_intents SET state = 'REQUESTED' WHERE id = t_pid('s')$$);
+SELECT t_expect('a verified intent cannot even touch updated_at', '23514', 'core_payment_intents_guard_state', $$UPDATE core_payment_intents SET updated_at = '2030-01-01 05:00:00+00' WHERE id = t_pid('s')$$);
 
 SELECT t_true('amounts are bigint', (SELECT data_type FROM information_schema.columns WHERE table_name = 'core_payment_intents' AND column_name = 'amount') = 'bigint');
 SELECT t_ok('the largest amount (int64) is accepted', $$SELECT t_intent(p_id => t_pid('n'), p_amount => 9223372036854775807)$$);
@@ -222,8 +310,16 @@ SELECT t_true('the API role cannot log in, and has no extra attributes',
 SELECT t_ok('the API role can read intents', $$SELECT count(*) FROM core_payment_intents$$, 'orbitpay_api');
 SELECT t_ok('the API role can create an intent', $$SELECT t_intent(p_id => t_pid('q'))$$, 'orbitpay_api');
 SELECT t_ok('the API role can move an intent to another state', $$UPDATE core_payment_intents SET state = 'AUTHORIZED', updated_at = '2030-01-01 01:00:00+00' WHERE id = t_pid('q')$$, 'orbitpay_api');
-SELECT t_expect('the API role cannot move an intent to an unknown state', '23514', 'core_payment_intents_state_valid',
+SELECT t_expect('the API role cannot move an intent to an unknown state', '23514', 'core_payment_intents_guard_state',
 	$$UPDATE core_payment_intents SET state = 'BOGUS' WHERE id = t_pid('q')$$, 'orbitpay_api');
+SELECT t_expect('the API role cannot create an intent that is already VERIFIED', '23514', 'core_payment_intents_guard_state',
+	$$SELECT t_intent(p_id => t_pid('x'), p_state => 'VERIFIED')$$, 'orbitpay_api');
+SELECT t_expect('the API role cannot skip states to VERIFIED', '23514', 'core_payment_intents_guard_state',
+	$$UPDATE core_payment_intents SET state = 'VERIFIED' WHERE id = t_pid('q')$$, 'orbitpay_api');
+SELECT t_expect('the API role cannot move an intent back to REQUESTED', '23514', 'core_payment_intents_guard_state',
+	$$UPDATE core_payment_intents SET state = 'REQUESTED' WHERE id = t_pid('q')$$, 'orbitpay_api');
+SELECT t_expect('the API role cannot reopen a verified intent', '23514', 'core_payment_intents_guard_state',
+	$$UPDATE core_payment_intents SET state = 'SUBMITTED' WHERE id = t_pid('s')$$, 'orbitpay_api');
 SELECT t_expect('the API role cannot change the amount of an intent', '42501', '', $$UPDATE core_payment_intents SET amount = 1 WHERE id = t_pid('q')$$, 'orbitpay_api');
 SELECT t_expect('the API role cannot change the payee of an intent', '42501', '', $$UPDATE core_payment_intents SET payee_address = 'GOTHER' WHERE id = t_pid('q')$$, 'orbitpay_api');
 SELECT t_expect('the API role cannot change the agent of an intent', '42501', '', $$UPDATE core_payment_intents SET agent_id = t_aid('b') WHERE id = t_pid('q')$$, 'orbitpay_api');
