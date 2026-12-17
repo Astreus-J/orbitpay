@@ -1,6 +1,6 @@
 # Core domain model
 
-Status: **Proposed**, except the shared kernel below, which is implemented. Field lists are the intended shape, not a schema; the schema is created by the issues in EPIC-02.
+Status: **Proposed**, except the shared kernel, the `PaymentIntent` creation use case and the schema of intents, idempotency keys and audit events below, which are implemented. Field lists in the entity table are the intended shape; the tables that exist are listed under [Data](#data-schema-v1-implemented).
 
 ## Entities
 
@@ -48,7 +48,7 @@ AuditEvent  (append-only; every state change and every decision)
 
 ## PaymentIntent and its creation (implemented)
 
-`services/payment-engine` (package `paymentengine`) implements the `PaymentIntent` aggregate and the creation use case. Implemented now: the core terms, the `REQUESTED` start state, validation, and the ports. Not yet: the idempotency key (E02-05), persistence and state compare-and-set (E02-03, E02-06), policy and execution (EPIC-06, E02-10).
+`services/payment-engine` (package `paymentengine`) implements the `PaymentIntent` aggregate and the creation use case. Implemented now: the core terms, the `REQUESTED` start state, validation, and the ports. Not yet: the idempotency key in the use case (E02-05), the PostgreSQL store and state compare-and-set (E02-06; the tables exist, see [Data](#data-schema-v1-implemented)), policy and execution (EPIC-06, E02-10).
 
 | Aspect | Rule |
 |---|---|
@@ -58,6 +58,35 @@ AuditEvent  (append-only; every state change and every decision)
 | Ports | `IntentStore` (`Create`, returns `ErrIntentExists`), `Catalog`, and the kernel's `Clock` and `IDGenerator`. Implementations of `Catalog` and `IntentStore` must be safe for concurrent use. The module never imports adapters or apps. |
 | Failure kinds | Invalid terms are a `*ValidationError`, returned before an id is generated or the store is called. A failing store or id source is returned wrapped and is never a validation error. |
 | Not here | Real address formats. The Stellar canonicaliser belongs to the Stellar adapter (E03-03) and is injected through the `Catalog`; until then only test doubles exist. An asset is matched on network, id **and decimals**, and error messages show the decimals. |
+
+## Data (schema v1, implemented)
+
+Four migrations in [`db/migrations/`](../../db/migrations/README.md) create the first schema; [`db/tests/schema.sql`](../../db/tests/schema.sql) tests every constraint against a real PostgreSQL (`scripts/migrate/schematest.sh`, run in CI by the `migrations` job). Tables are prefixed with their module: `core_`. There is no store in Go on top of them yet (E02-06).
+
+| Table | What it holds | Enforced by the database |
+|---|---|---|
+| `core_payment_intents` | One row per `PaymentIntent`: `id`, `agent_id`, `state`, `route_kind`, `payer_address`, `payee_address`, the source asset (`source_network`, `source_asset_id`, `source_decimals`) and `amount`, the destination asset, `protocol_kind` and `protocol_reference`, `expires_at`, `created_at`, `updated_at`. | `state` is one of the eight lifecycle states and `route_kind` one of the two routes. `amount` is a positive `bigint` in the asset's smallest unit (the range of `kernel.Money`). Single-chain means the very same asset (network, id and decimals); cross-chain means another network. Payer and payee cannot be the same account. `direct` has no reference, `x402` needs one, and there is no `mpp`. Ids, networks and asset ids have the formats of the kernel. Payer and payee carry no network column: the payer is on the source network and the payee on the destination network, so the two cannot disagree. A trigger guards the state (below). |
+| `core_idempotency_keys` | `(agent_id, idempotency_key)` → `intent_id`, with `request_digest` (SHA-256 hex of the canonical request body). | The primary key is `(agent_id, idempotency_key)`: a second insert with the same key fails whatever its digest, which is what makes parallel creates produce one intent. An intent has at most one key, and the foreign key `(intent_id, agent_id)` makes a key point only at an intent of the same agent. |
+| `core_audit_events` | Append-only history of an intent: `seq` (generated), `intent_id`, `event_type`, `actor`, `from_state`, `to_state`, `reason_code`, `prev_hash`, `hash`, `occurred_at`. | Never updated or deleted (below). Hash-chained **per intent**: each event holds the hash of the one before it (64 zeros for the first), and `(intent_id, prev_hash)` is unique, so a chain cannot fork. The database checks the shape of the hashes; computing and verifying them is E10-05. |
+
+### What the schema leaves out on purpose
+
+- **No key material.** Only addresses are stored. No column is named like a key, seed or credential, none is `json`, `jsonb`, `bytea` or `xml`, and a test checks this on every run. The only column with "key" in its name is the client-chosen idempotency key.
+- **No free text in audit events.** An event is a closed set of codes: a dotted `event_type`, an `actor` that is `agent:<id>` or `system:<component>`, states, and a `reason_code`. It cannot be used to smuggle a secret or personal data into a table nobody can edit.
+- **Not yet:** the failure details of a `FAILED` intent (`failure_stage`, `reason`, `funds_at_risk`, [ADR-0009](../decisions/0009-settlement-verification-model.md)), policies and decisions (EPIC-06), evidence and receipts (EPIC-10), agents and credentials (E02-08). Each arrives with its own migration.
+
+### State guard
+
+A trigger on `core_payment_intents` is the database's second line behind `lifecycle.Transition`, not a replacement for it: a new intent must start in `REQUESTED`; a terminal intent (`VERIFIED`, `FAILED`) never changes again, not even `updated_at`; and a state changes only along the [lifecycle table](payment-lifecycle.md) of the intent's route (any non-terminal state may move to `FAILED`). So the API's database user cannot insert a payment that is already `VERIFIED`, skip states, move back, or reopen a finished payment. The transition pairs are repeated in the trigger; a Go test (`services/payment-engine/lifecycle/schema_test.go`) fails when they differ from the Go table, and `db/tests/schema.sql` tries every move of both routes. What the trigger does not know: whether the evidence for a move exists. That is the job of the engine and the settlement verifier. The owner can still disable the trigger, like any other.
+
+### Roles
+
+| Role | Can | Cannot |
+|---|---|---|
+| **Owner** (runs the migrations, [migrations.md](../development/migrations.md)) | Everything on the schema. | Change or delete an audit event: triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` for every role. A superuser or the table owner can still drop those triggers; that is a schema change and shows up in review. |
+| **`orbitpay_api`** (a `NOLOGIN` group role; the deployment creates the login user and makes it a member) | `SELECT` and `INSERT` on the three tables; `UPDATE` of `state` and `updated_at` only on intents, along the lifecycle. | `UPDATE` anything else, write a state the lifecycle does not allow, `DELETE` or `TRUNCATE` anything, `UPDATE` or `DELETE` an idempotency key or an audit event, create or alter objects, drop or disable a trigger. |
+
+Nothing is granted by default: a migration that creates a table grants the API role exactly what it needs. A test connects as a login user that is a member of the role, as the API will.
 
 ## Invariants
 
