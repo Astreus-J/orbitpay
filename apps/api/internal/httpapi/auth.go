@@ -49,7 +49,17 @@ const (
 // exist); 403 for a valid credential of the wrong scope; 503 if the credential store is
 // unavailable, which is never answered as 401. No response and no log line contains any part of
 // the presented credential.
+//
+// It panics when called with a nil logger, authenticator or handler, or a scope that is not
+// agent or approver: those are mistakes of the composition root, and they are found when the
+// server is built, not by the first request.
 func RequireScope(log *slog.Logger, a Authenticator, scope access.Scope, next http.Handler) http.Handler {
+	if log == nil || a == nil || next == nil {
+		panic("httpapi: RequireScope needs a logger, an authenticator and a handler")
+	}
+	if scope != access.ScopeAgent && scope != access.ScopeApprover {
+		panic("httpapi: RequireScope needs the agent or the approver scope")
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, status := bearer(r)
 		switch status {
@@ -69,7 +79,10 @@ func RequireScope(log *slog.Logger, a Authenticator, scope access.Scope, next ht
 			unauthorized(w, "invalid_token", problemRejected, "the credential was not accepted")
 			return
 		case err != nil:
-			log.Error("authentication unavailable", "request_id", w.Header().Get(requestIDHeader), "error", err)
+			// A caller that went away is not an outage: answer, but do not raise an alarm.
+			if r.Context().Err() == nil {
+				log.Error("authentication unavailable", "request_id", w.Header().Get(requestIDHeader), "error", err)
+			}
 			w.Header().Set("Retry-After", "5")
 			noStore(w)
 			writeProblem(w, http.StatusServiceUnavailable, problemAuthUnavailable, "try again shortly")
@@ -149,24 +162,44 @@ func rejectCredentialsInURL(next http.Handler) http.Handler {
 	})
 }
 
-func urlCarriesCredential(u *url.URL) bool {
-	for _, s := range []string{u.RawQuery, u.Path, u.EscapedPath(), u.RawPath, u.Fragment} {
-		if hasMarker(s) {
+// credentialShape is a whole credential id and the separator that follows it: "opk_", 26 base32
+// characters and "_". A credential cannot be written to a URL without it, and a value that merely
+// contains the four characters "opk_" (base64url text does, by chance) does not match.
+var credentialShape = regexp.MustCompile(`(?i)opk_[a-z2-7]{26}_`)
+
+// maxDecodeRounds bounds how many layers of percent-encoding are peeled off a URL part. A client
+// that encodes more than this is not sending a credential by accident.
+const maxDecodeRounds = 8
+
+// decodedForms returns s and what it becomes after each further round of percent-decoding, until
+// it stops changing or cannot be decoded.
+func decodedForms(s string) []string {
+	forms := []string{s}
+	for i := 0; i < maxDecodeRounds; i++ {
+		d, err := url.QueryUnescape(s)
+		if err != nil || d == s {
+			break
+		}
+		forms = append(forms, d)
+		s = d
+	}
+	return forms
+}
+
+func carriesCredential(s string) bool {
+	for _, f := range decodedForms(s) {
+		if credentialShape.MatchString(f) {
 			return true
 		}
 	}
-	// A query may be percent-encoded more than once; two rounds cover the encodings clients
-	// produce, and the marker check above covers the encoded text itself.
-	q := u.RawQuery
-	for i := 0; i < 2; i++ {
-		d, err := url.QueryUnescape(q)
-		if err != nil {
-			break
-		}
-		if hasMarker(d) {
+	return false
+}
+
+func urlCarriesCredential(u *url.URL) bool {
+	for _, s := range []string{u.RawQuery, u.EscapedPath(), u.Path, u.RawPath, u.Fragment} {
+		if carriesCredential(s) {
 			return true
 		}
-		q = d
 	}
 	vals, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
@@ -174,14 +207,11 @@ func urlCarriesCredential(u *url.URL) bool {
 		return false
 	}
 	for name, vs := range vals {
-		if credentialParams[strings.ToLower(name)] {
-			return true
-		}
-		if hasMarker(name) {
+		if credentialParams[strings.ToLower(name)] || carriesCredential(name) {
 			return true
 		}
 		for _, v := range vs {
-			if hasMarker(v) {
+			if carriesCredential(v) {
 				return true
 			}
 		}
@@ -189,6 +219,8 @@ func urlCarriesCredential(u *url.URL) bool {
 	return false
 }
 
+// hasMarker reports whether s contains the credential marker at all. It is the loose test, for
+// places where a false positive costs nothing: a request id is replaced, a log field is redacted.
 func hasMarker(s string) bool {
 	return strings.Contains(strings.ToLower(s), credentialMarker)
 }
@@ -198,5 +230,14 @@ var credentialLike = regexp.MustCompile(`(?i)opk_[A-Za-z0-9_-]*`)
 
 // logPath is the path as it may be logged: never a credential, whatever route it was sent to.
 func logPath(p string) string {
+	if !hasMarker(p) {
+		// The marker may be hidden under further percent-encoding (the server decoded the path
+		// once already): the whole path is withheld rather than guessed at.
+		for _, f := range decodedForms(p)[1:] {
+			if hasMarker(f) {
+				return "[redacted: path looks like a credential]"
+			}
+		}
+	}
 	return credentialLike.ReplaceAllString(p, "opk_[redacted]")
 }

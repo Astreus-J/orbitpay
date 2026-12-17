@@ -36,6 +36,8 @@ func NewCredentialStore(pool *pgxpool.Pool) (*CredentialStore, error) {
 	return &CredentialStore{pool: pool}, nil
 }
 
+const credentialsRevokedOrder = "access_credentials_revoked_not_before_creation"
+
 const credentialsPrimaryKey = "access_credentials_pkey"
 
 // FindCredential returns the credential with the id, or access.ErrCredentialNotFound. The secret
@@ -101,6 +103,9 @@ func (s *CredentialStore) CreateCredential(ctx context.Context, c access.Credent
 func (s *CredentialStore) RevokeCredential(ctx context.Context, id kernel.ID, at time.Time) error {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE access_credentials SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL`, id.String(), at)
+	if isCheck(err, credentialsRevokedOrder) {
+		return access.ErrRevokedBeforeCreated
+	}
 	if err != nil {
 		return err
 	}

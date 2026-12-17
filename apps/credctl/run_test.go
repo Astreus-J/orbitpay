@@ -221,6 +221,10 @@ func TestRevoke(t *testing.T) {
 	if code, _, _ := h.run("revoke", id.String()); code != 1 {
 		t.Errorf("unknown credential: exit %d; want 1", code)
 	}
+	h.store.revErr = access.ErrRevokedBeforeCreated
+	if code, _, errOut := h.run("revoke", id.String()); code != 1 || !strings.Contains(errOut, "clock") || !strings.Contains(errOut, "still live") {
+		t.Errorf("clock behind: exit %d: %s", code, errOut)
+	}
 }
 
 // Pasting the credential itself into revoke must not echo it, and must change nothing.

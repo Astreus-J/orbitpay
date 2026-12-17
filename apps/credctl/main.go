@@ -24,39 +24,13 @@ func main() {
 	os.Exit(code)
 }
 
-// openPostgres connects as the database owner. The settings are the ones scripts/migrate.sh uses;
-// the password never goes through a connection string.
+// openPostgres connects as the database owner, with the settings poolConfig builds.
 func openPostgres(ctx context.Context, getenv func(string) string) (access.Writer, func(), error) {
-	def := func(k, v string) string {
-		if s := getenv(k); s != "" {
-			return s
-		}
-		return v
-	}
-	password := getenv("ORBITPAY_DB_PASSWORD")
-	if password == "" {
-		return nil, nil, errors.New("set ORBITPAY_DB_PASSWORD")
-	}
-	host := def("ORBITPAY_DB_HOST", "127.0.0.1")
-	sslmode := "disable"
-	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-		sslmode = "verify-full"
-	}
-	port, err := strconv.ParseUint(def("ORBITPAY_DB_PORT", "5432"), 10, 16)
+	cfg, err := poolConfig(getenv)
 	if err != nil {
-		return nil, nil, errors.New("ORBITPAY_DB_PORT is not a port")
+		return nil, nil, err
 	}
-	cfg, err := pgxpool.ParseConfig("sslmode=" + def("ORBITPAY_DB_SSLMODE", sslmode))
-	if err != nil {
-		return nil, nil, errors.New("ORBITPAY_DB_SSLMODE is not valid")
-	}
-	cfg.ConnConfig.Host = host
-	cfg.ConnConfig.Port = uint16(port)
-	cfg.ConnConfig.User = def("ORBITPAY_DB_USER", "orbitpay")
-	cfg.ConnConfig.Password = password
-	cfg.ConnConfig.Database = def("ORBITPAY_DB_NAME", "orbitpay")
-	cfg.MaxConns = 1
-	cfg.ConnConfig.ConnectTimeout = 10 * time.Second
+	password := cfg.ConnConfig.Password
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, nil, scrub(err, password)
@@ -71,6 +45,51 @@ func openPostgres(ctx context.Context, getenv func(string) string) (access.Write
 		return nil, nil, err
 	}
 	return store, pool.Close, nil
+}
+
+// poolConfig reads the connection settings, the same ones scripts/migrate.sh uses. The password
+// never goes through a connection string. TLS is off only for a loopback host, and
+// ORBITPAY_DB_SSLMODE can change it either way.
+func poolConfig(getenv func(string) string) (*pgxpool.Config, error) {
+	def := func(k, v string) string {
+		if s := getenv(k); s != "" {
+			return s
+		}
+		return v
+	}
+	password := getenv("ORBITPAY_DB_PASSWORD")
+	if password == "" {
+		return nil, errors.New("set ORBITPAY_DB_PASSWORD")
+	}
+	host := def("ORBITPAY_DB_HOST", "127.0.0.1")
+	sslmode := "disable"
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		sslmode = "verify-full"
+	}
+	port, err := strconv.ParseUint(def("ORBITPAY_DB_PORT", "5432"), 10, 16)
+	if err != nil {
+		return nil, errors.New("ORBITPAY_DB_PORT is not a port")
+	}
+	// The host must be in the string that is parsed: the driver builds its TLS settings from it
+	// at parse time, and setting the host afterwards would leave a remote connection without TLS.
+	// The password is not part of the string; it is set below.
+	dsn := fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s",
+		quote(host), port, quote(def("ORBITPAY_DB_USER", "orbitpay")), quote(def("ORBITPAY_DB_NAME", "orbitpay")),
+		quote(def("ORBITPAY_DB_SSLMODE", sslmode)))
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		// The error names the offending keyword and may quote the string: say only what is wrong.
+		return nil, errors.New("the ORBITPAY_DB_* settings are not valid (check ORBITPAY_DB_HOST and ORBITPAY_DB_SSLMODE)")
+	}
+	cfg.ConnConfig.Password = password
+	cfg.MaxConns = 1
+	cfg.ConnConfig.ConnectTimeout = 10 * time.Second
+	return cfg, nil
+}
+
+// quote makes a value safe inside a libpq keyword/value connection string.
+func quote(v string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
 }
 
 // scrub keeps the password out of an error, in case a driver ever repeats its configuration.

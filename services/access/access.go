@@ -128,6 +128,10 @@ var (
 	ErrCredentialRevoked = fmt.Errorf("%w: credential revoked", ErrUnauthenticated)
 	// ErrCredentialNotFound is returned by a store when no credential has the id.
 	ErrCredentialNotFound = errors.New("access: credential not found")
+	// ErrRevokedBeforeCreated is returned by a store when the revocation time is earlier than the
+	// credential's creation time: the clock that asked is behind the one that issued. Nothing was
+	// changed and the credential is still live.
+	ErrRevokedBeforeCreated = errors.New("access: the revocation time is earlier than the credential's creation time; check this machine's clock (the credential is still live)")
 	// ErrCredentialExists is returned by a store when a credential with the id exists.
 	ErrCredentialExists = errors.New("access: credential already exists")
 )

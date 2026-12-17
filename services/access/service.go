@@ -24,7 +24,8 @@ type Writer interface {
 	// CreateCredential stores a new credential. ErrCredentialExists if the id is taken.
 	CreateCredential(ctx context.Context, c Credential) error
 	// RevokeCredential marks the credential revoked at the given time. ErrCredentialNotFound
-	// if there is none, ErrCredentialRevoked if it was already revoked (nothing changes).
+	// if there is none, ErrCredentialRevoked if it was already revoked (nothing changes),
+	// ErrRevokedBeforeCreated if at is earlier than the credential's creation.
 	RevokeCredential(ctx context.Context, id kernel.ID, at time.Time) error
 }
 

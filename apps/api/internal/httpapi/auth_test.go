@@ -290,15 +290,19 @@ func TestCredentialInURLIsRefusedAndNeverLogged(t *testing.T) {
 		"path, other route":       "/v1/payment-intents/" + tok,
 		"path, encoded":           "/v1/" + esc,
 		"on a route that is none": "/nothing/here/" + tok,
+		"path, double-encoded":    "/x/" + double,
+		"path, triple-encoded":    "/x/" + strings.ReplaceAll(strings.ReplaceAll(double, "%25", "%2525"), "%6F", "%256F"),
+		"path, marker only 2x":    "/x/%256Fpk_" + tok[4:],
+		"query, triple-encoded":   "/x?v=" + strings.ReplaceAll(strings.ReplaceAll(tok, "o", "%25256F"), "_", "%25255F"),
 	}
 	for name, u := range badURLs {
 		for _, hdr := range []map[string]string{nil, bearerHeader(tok)} {
 			e.logs.Reset()
 			r := get(t, e.srv.URL+u, hdr)
-			if r.StatusCode != http.StatusBadRequest && r.StatusCode != http.StatusNotFound {
+			if r.StatusCode != http.StatusBadRequest {
 				t.Errorf("%s (header %v): status %d; want 400", name, hdr != nil, r.StatusCode)
 			}
-			if r.StatusCode == http.StatusBadRequest && problemType(t, r) != "credential-in-url" {
+			if problemType(t, r) != "credential-in-url" {
 				t.Errorf("%s: problem %q", name, problemType(t, r))
 			}
 			for where, haystack := range map[string]string{"body": string(r.Body), "headers": headersText(r.Header), "log": e.logs.String()} {
@@ -373,5 +377,102 @@ func TestNoRefusalLeaksTheCredential(t *testing.T) {
 	}
 	if strings.Contains(e.logs.String(), secret) || strings.Contains(e.logs.String(), e.apprTok[len(e.apprTok)-43:]) {
 		t.Errorf("the log leaks a credential: %s", e.logs)
+	}
+}
+
+// Values that only happen to contain the four characters "opk_" are not credentials: base64url
+// text can, and a client must not be refused for it.
+func TestLookalikeValuesAreNotRefused(t *testing.T) {
+	e := newAuthEnv(t)
+	for name, u := range map[string]string{ //nolint:gosec // G101: look-alike values, not credentials
+		"a cursor containing opk_":        "/agent-only?cursor=AAAAopk_BBBBBBBBBBBB",
+		"a short credential-like prefix":  "/agent-only?cursor=opk_abc",
+		"opk_ followed by 25 base32":      "/agent-only?cursor=opk_" + strings.Repeat("a", 25) + "_",
+		"opk_ in a path segment":          "/agent-only/opk_abc/x",
+		"upper-case opk_ in a query name": "/agent-only?OPK_x=1",
+	} {
+		r := get(t, e.srv.URL+u, bearerHeader(e.agentTok))
+		if r.StatusCode == http.StatusBadRequest {
+			t.Errorf("%s: refused as a credential in the URL", name)
+		}
+	}
+	// What is not routed is still not logged as a credential.
+	e.logs.Reset()
+	get(t, e.srv.URL+"/nothing/opk_abc_xyz", nil)
+	if strings.Contains(e.logs.String(), "abc_xyz") {
+		t.Errorf("a credential-like path was logged: %s", e.logs)
+	}
+}
+
+func TestLogPathWithholdsEncodedCredentials(t *testing.T) {
+	for in, redacted := range map[string]bool{
+		"/x/%6Fpk_aaaaaaaaaaaaaaaaaaaaaaaaaa_SECRET":        true,
+		"/x/%256Fpk_aaaaaaaaaaaaaaaaaaaaaaaaaa_SECRET":      true,
+		"/x/%25256Fpk_aaaaaaaaaaaaaaaaaaaaaaaaaa_SECRET":    true,
+		"/v1/payment-intents/pi_aaaaaaaaaaaaaaaaaaaaaaaaaa": false,
+		"/100%25/done": false,
+	} {
+		got := logPath(in)
+		if redacted && (strings.Contains(got, "SECRET") || strings.Contains(got, "aaaaaaaaaaaaaaaaaaaaaaaaaa")) {
+			t.Errorf("logPath(%q) = %q: the credential survived", in, got)
+		}
+		if !redacted && got != in {
+			t.Errorf("logPath(%q) = %q; want it unchanged", in, got)
+		}
+	}
+}
+
+// ctxStore fails the way a store does when the caller has gone away.
+type ctxAuth struct{ err error }
+
+func (c ctxAuth) Authenticate(context.Context, string) (access.Principal, error) {
+	return access.Principal{}, c.err
+}
+
+func TestCancelledCallerIsNotAnOutage(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, nil))
+	h := RequireScope(log, ctxAuth{context.Canceled}, access.ScopeAgent, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the handler ran")
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer opk_aaaaaaaaaaaaaaaaaaaaaaaaaa_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable || logs.Len() != 0 {
+		t.Errorf("status %d, log %q; want a quiet 503", w.Code, logs.String())
+	}
+
+	// A real outage with a live caller is still logged.
+	h = RequireScope(log, ctxAuth{errors.New("db down")}, access.ScopeAgent, http.NotFoundHandler())
+	req = httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("Authorization", "Bearer opk_aaaaaaaaaaaaaaaaaaaaaaaaaa_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if !strings.Contains(logs.String(), "authentication unavailable") {
+		t.Error("a real outage was not logged")
+	}
+}
+
+func TestRequireScopeRefusesMisconfiguration(t *testing.T) {
+	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	e := newAuthEnv(t)
+	next := http.NotFoundHandler()
+	for name, build := range map[string]func(){
+		"nil logger":        func() { RequireScope(nil, e.auth, access.ScopeAgent, next) },
+		"nil authenticator": func() { RequireScope(log, nil, access.ScopeAgent, next) },
+		"nil handler":       func() { RequireScope(log, e.auth, access.ScopeAgent, nil) },
+		"unknown scope":     func() { RequireScope(log, e.auth, access.Scope("admin"), next) },
+		"empty scope":       func() { RequireScope(log, e.auth, access.Scope(""), next) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: RequireScope did not panic", name)
+				}
+			}()
+			build()
+		}()
 	}
 }

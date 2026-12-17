@@ -328,3 +328,25 @@ func TestAMalformedRowIsNotAuthenticated(t *testing.T) {
 		t.Errorf("principal %+v err %v; want a malformed-row error that is not a 401", p, err)
 	}
 }
+
+// A revocation stamped before the credential existed (the operator's clock is behind) changes
+// nothing and says why, instead of surfacing a raw constraint error.
+func TestRevokeFromAClockThatIsBehind(t *testing.T) {
+	e := newCredEnv(t)
+	ctx := context.Background()
+	issued, err := e.issuer.Issue(ctx, access.ScopeAgent, e.agent(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	behind := issued.Credential.CreatedAt.Add(-time.Minute)
+	if err := e.ops.RevokeCredential(ctx, issued.Credential.ID, behind); !errors.Is(err, access.ErrRevokedBeforeCreated) {
+		t.Fatalf("err = %v; want ErrRevokedBeforeCreated", err)
+	}
+	if _, err := e.auth.Authenticate(ctx, issued.Token.Reveal()); err != nil {
+		t.Errorf("the credential must still be live: %v", err)
+	}
+	// With a sane clock the revocation works.
+	if err := e.ops.RevokeCredential(ctx, issued.Credential.ID, issued.Credential.CreatedAt); err != nil {
+		t.Errorf("revoke at the creation time: %v", err)
+	}
+}
