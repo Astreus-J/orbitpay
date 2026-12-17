@@ -37,7 +37,15 @@ Status: conventions are **Accepted** in [ADR-0014](../decisions/0014-api-style-a
 - Mutating calls and credential use are written to the audit log.
 - Rate limiting per credential, backed by Redis; failure to reach Redis must not disable authentication or idempotency (those rely on PostgreSQL).
 
-Mechanism details (key format, rotation, an OIDC option for humans) are tasks in EPIC-14 and will be recorded in an ADR.
+**Implemented ([ADR-0018](../decisions/0018-api-credentials.md), E02-08):**
+
+- A credential is `opk_<id>_<secret>` (32 random bytes), sent as `Authorization: Bearer <credential>` and nowhere else. The database holds only an HMAC of the secret under a key kept outside it; comparison is constant time.
+- A credential in the URL (any query, the path, or a parameter such as `access_token`) is refused before routing with `400` `urn:orbitpay:problem:credential-in-url`, even when the header is right, and never reaches the access log (the logged path is redacted).
+- `401` with `WWW-Authenticate: Bearer` for a missing credential (`authentication-required`), a malformed, unknown or wrong one (all `invalid-credential`, indistinguishable) and a revoked one (`credential-revoked`, told only to a caller that knows the secret); `403` `insufficient-scope` for a valid credential of the other scope; `503` `authentication-unavailable` if the credential store is down (never a 401).
+- Scopes are `agent` and `approver`; a credential has exactly one. Endpoints are wrapped in `httpapi.RequireScope` and receive the `Principal` from `httpapi.PrincipalFrom`.
+- Credentials are issued and revoked with `credctl`, not through the API: the API's database role can only read them.
+
+**Not implemented yet:** writing credential use to the audit log, per-credential rate limiting, ownership checks (they arrive with the first resource endpoint), credential expiry and rotation of the hashing key, an OIDC option for humans.
 
 ## Contract testing
 

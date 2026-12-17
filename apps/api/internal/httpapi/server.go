@@ -23,8 +23,18 @@ type Meta struct {
 	Network    string `json:"network"`
 }
 
+// Option adds to the API handler New builds.
+type Option func(*http.ServeMux)
+
+// WithRoute mounts handler under a ServeMux pattern (for example "POST /v1/payment-intents").
+// Mounted handlers sit behind the request id, the access log and the refusal of credentials in
+// URLs; a handler that needs a caller wraps itself in RequireScope.
+func WithRoute(pattern string, handler http.Handler) Option {
+	return func(mux *http.ServeMux) { mux.Handle(pattern, handler) }
+}
+
 // New returns the API handler. version is the build version; network is the Stellar network name.
-func New(log *slog.Logger, version, network string) http.Handler {
+func New(log *slog.Logger, version, network string, opts ...Option) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/healthz", allow(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
@@ -33,11 +43,14 @@ func New(log *slog.Logger, version, network string) http.Handler {
 	mux.HandleFunc("/"+APIVersion+"/meta", allow(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, Meta{Service: "orbitpay-api", Version: version, APIVersion: APIVersion, Network: network})
 	}))
+	for _, opt := range opts {
+		opt(mux)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeProblem(w, http.StatusNotFound, "not-found", "no such route")
 	})
 
-	return requestID(accessLog(log, mux))
+	return requestID(accessLog(log, rejectCredentialsInURL(mux)))
 }
 
 // allow restricts a handler to one method and answers anything else with a 405 problem.
@@ -65,7 +78,8 @@ var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 func requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(requestIDHeader)
-		if !validRequestID.MatchString(id) {
+		// A credential sent as a request id would be echoed in a header and written to the log.
+		if !validRequestID.MatchString(id) || hasMarker(id) {
 			b := make([]byte, 12)
 			_, _ = rand.Read(b)
 			id = hex.EncodeToString(b)
@@ -85,8 +99,9 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
-// accessLog writes one structured line per request. It logs the path, never the query string
-// or headers, so credentials sent by a client cannot reach the logs.
+// accessLog writes one structured line per request. It logs the path (with anything that looks
+// like a credential redacted), never the query string or headers, so credentials sent by a client
+// cannot reach the logs.
 func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -95,7 +110,7 @@ func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 		log.Info("request",
 			"request_id", w.Header().Get(requestIDHeader),
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", logPath(r.URL.Path),
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 		)

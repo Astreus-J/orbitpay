@@ -17,9 +17,18 @@ A blank or whitespace-only value counts as unset.
 
 `ORBITPAY_DB_PASSWORD` (required), `ORBITPAY_DB_PORT`, `ORBITPAY_REDIS_PORT`, `ORBITPAY_API_PORT`. See [`.env.example`](../../.env.example).
 
+## Credential tool variables (`apps/credctl`)
+
+| Variable | Meaning |
+|---|---|
+| `ORBITPAY_CREDENTIAL_SECRET_FILE` (preferred) or `ORBITPAY_CREDENTIAL_SECRET` | The key credentials are hashed with: 64 or more hexadecimal characters, for example `openssl rand -hex 32`. Setting both is refused. All-zero and short keys are refused. Never commit it, and do not keep it next to a database backup. The API reads the same variable when E02-07 connects it to the database; rotating it invalidates every credential ([ADR-0018](../decisions/0018-api-credentials.md)). |
+| `ORBITPAY_DB_PASSWORD` (required), `ORBITPAY_DB_HOST`, `_PORT`, `_USER`, `_NAME`, `_SSLMODE` | As for `scripts/migrate.sh`: the owner role, never the API role. `verify-full` is the default for a non-loopback host. |
+
+The tool takes no secret as a flag, because flags show up in process lists.
+
 ## Planned variables
 
-Database URL, Redis URL, Stellar RPC URL, facilitator URL and API key, attestation service URL, credential hashing secret. Each arrives with its issue, with a `*_FILE` variant for file-based secrets.
+Database URL for the API, Redis URL, Stellar RPC URL, facilitator URL and API key, attestation service URL. Each arrives with its issue, with a `*_FILE` variant for file-based secrets.
 
 ## Rules
 

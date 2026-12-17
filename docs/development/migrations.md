@@ -1,6 +1,6 @@
 # Database migrations
 
-Status: the tool is chosen ([ADR-0016](../decisions/0016-database-migration-tooling.md)); the first four migrations (roles, intents, idempotency keys, audit events; E02-03) are in `db/migrations/`. The pipeline is exercised by `scripts/migrate/selftest.sh` and the schema by `scripts/migrate/schematest.sh`; the runbook for a failed migration is derived from that test, not from an incident.
+Status: the tool is chosen ([ADR-0016](../decisions/0016-database-migration-tooling.md)); the first five migrations (roles, intents, idempotency keys, audit events: E02-03; API credentials: E02-08) are in `db/migrations/`. The pipeline is exercised by `scripts/migrate/selftest.sh` and the schema by `scripts/migrate/schematest.sh`; the runbook for a failed migration is derived from that test, not from an incident.
 
 Migrations are **explicit** (an operator or a deploy step runs them; the API never does), **forward-only** (there is no way to go down) and **atomic** (one file, one transaction). The files and their rules are in [`db/migrations/`](../../db/migrations/README.md).
 

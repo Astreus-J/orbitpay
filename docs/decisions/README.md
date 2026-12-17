@@ -34,6 +34,7 @@ Every ADR has these sections: **Status**, **Context**, **Decision**, **Alternati
 | [0015](0015-gitflow-branching-and-versioning.md) | GitFlow branching, SemVer versioning and English commits | Accepted |
 | [0016](0016-database-migration-tooling.md) | Database migration tooling | Accepted |
 | [0017](0017-postgresql-driver-and-store-placement.md) | PostgreSQL driver and where the stores live | Accepted |
+| [0018](0018-api-credentials.md) | API credentials and the access module | Accepted |
 
 ## Why some are "Proposed"
 

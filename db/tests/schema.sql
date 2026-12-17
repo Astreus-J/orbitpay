@@ -116,6 +116,13 @@ RETURNS void LANGUAGE sql AS $$
 	VALUES (p_agent, p_key, p_digest, p_intent, '2030-01-01 00:00:00+00')
 $$;
 
+CREATE FUNCTION t_cred(p_id text DEFAULT 'crd_' || repeat('a', 26), p_scope text DEFAULT 'agent', p_subject text DEFAULT t_aid('a'),
+	p_hash text DEFAULT repeat('a', 64), p_revoked timestamptz DEFAULT NULL)
+RETURNS void LANGUAGE sql AS $$
+	INSERT INTO access_credentials (id, scope, subject_id, verifier_hash, created_at, revoked_at)
+	VALUES (p_id, p_scope, p_subject, p_hash, '2030-01-01 00:00:00+00', p_revoked)
+$$;
+
 CREATE FUNCTION t_event(
 	p_intent text, p_type text DEFAULT 'intent.created', p_actor text DEFAULT 'system:test',
 	p_from text DEFAULT NULL, p_to text DEFAULT 'REQUESTED', p_reason text DEFAULT NULL,
@@ -297,6 +304,38 @@ SELECT t_expect('a previous hash that is not 64 hex characters is refused', '235
 SELECT t_expect('the sequence number cannot be chosen', '428C9', '',
 	$$INSERT INTO core_audit_events (seq, intent_id, event_type, actor, prev_hash, hash, occurred_at) VALUES (1, t_pid('b'), 'intent.created', 'system:test', repeat('d', 64), repeat('e', 64), now())$$);
 
+-- ---------------------------------------------------------------- 3b. credentials
+SELECT t_ok('an agent credential is accepted', $$SELECT t_cred()$$);
+SELECT t_ok('an approver credential is accepted', $$SELECT t_cred('crd_' || repeat('b', 26), 'approver', 'apv_' || repeat('a', 26))$$);
+SELECT t_expect('a second credential with the same id is refused', '23505', 'access_credentials_pkey', $$SELECT t_cred()$$);
+SELECT t_expect('an id of another kind is refused', '23514', 'access_credentials_id_format', $$SELECT t_cred(t_pid('c'))$$);
+SELECT t_expect('an id with upper-case letters is refused', '23514', 'access_credentials_id_format', $$SELECT t_cred('crd_' || repeat('A', 26))$$);
+SELECT t_expect('an unknown scope is refused', '23514', 'access_credentials_scope_valid', $$SELECT t_cred('crd_' || repeat('c', 26), 'admin')$$);
+SELECT t_expect('an agent credential for an approver subject is refused', '23514', 'access_credentials_subject_matches_scope',
+	$$SELECT t_cred('crd_' || repeat('c', 26), 'agent', 'apv_' || repeat('a', 26))$$);
+SELECT t_expect('an approver credential for an agent subject is refused', '23514', 'access_credentials_subject_matches_scope',
+	$$SELECT t_cred('crd_' || repeat('c', 26), 'approver', t_aid('a'))$$);
+SELECT t_expect('a subject that is not an id is refused', '23514', 'access_credentials_subject_matches_scope', $$SELECT t_cred('crd_' || repeat('c', 26), 'agent', 'someone')$$);
+SELECT t_expect('a hash that is not 64 lower-case hex characters is refused', '23514', 'access_credentials_hash_format',
+	$$SELECT t_cred('crd_' || repeat('c', 26), p_hash => repeat('A', 64))$$);
+SELECT t_expect('a plaintext-looking secret in the hash column is refused', '23514', 'access_credentials_hash_format',
+	$$SELECT t_cred('crd_' || repeat('c', 26), p_hash => 'opk_' || repeat('a', 26) || '_' || repeat('S', 43))$$);
+SELECT t_expect('a credential revoked before it was created is refused', '23514', 'access_credentials_revoked_not_before_creation',
+	$$SELECT t_cred('crd_' || repeat('c', 26), p_revoked => '2029-12-31 00:00:00+00')$$);
+SELECT t_ok('a credential can be revoked, once', $$UPDATE access_credentials SET revoked_at = '2030-01-02 00:00:00+00' WHERE id = 'crd_' || repeat('a', 26)$$);
+SELECT t_expect('a revoked credential cannot be revoked again (or un-revoked)', '23001', '',
+	$$UPDATE access_credentials SET revoked_at = NULL WHERE id = 'crd_' || repeat('a', 26)$$);
+SELECT t_expect('the revocation time cannot be moved', '23001', '',
+	$$UPDATE access_credentials SET revoked_at = '2030-01-03 00:00:00+00' WHERE id = 'crd_' || repeat('a', 26)$$);
+SELECT t_expect('the hash of a credential cannot be replaced, even by the owner', '23001', '',
+	$$UPDATE access_credentials SET verifier_hash = repeat('b', 64) WHERE id = 'crd_' || repeat('b', 26)$$);
+SELECT t_expect('the scope of a credential cannot be changed, even by the owner', '23001', '',
+	$$UPDATE access_credentials SET scope = 'approver', subject_id = 'apv_' || repeat('a', 26) WHERE id = 'crd_' || repeat('b', 26)$$);
+SELECT t_expect('revoking and changing the hash in one statement is refused', '23001', '',
+	$$UPDATE access_credentials SET revoked_at = '2030-01-02 00:00:00+00', verifier_hash = repeat('c', 64) WHERE id = 'crd_' || repeat('b', 26)$$);
+SELECT t_expect('DELETE on a credential is refused for the owner too', '23001', '', $$DELETE FROM access_credentials$$);
+SELECT t_expect('TRUNCATE on the credentials is refused for the owner too', '23001', '', $$TRUNCATE access_credentials$$);
+
 -- ---------------------------------------------------------------- 4. append-only, for every role
 SELECT t_expect('UPDATE on an audit event is refused for the owner too', '23001', '', $$UPDATE core_audit_events SET actor = 'system:other'$$);
 SELECT t_expect('DELETE on an audit event is refused for the owner too', '23001', '', $$DELETE FROM core_audit_events$$);
@@ -339,15 +378,26 @@ SELECT t_expect('the API role cannot create a table', '42501', '', $$CREATE TABL
 SELECT t_expect('the API role cannot drop the audit triggers', '42501', '', $$DROP TRIGGER core_audit_events_no_update_delete ON core_audit_events$$, 'orbitpay_api');
 SELECT t_expect('the API role cannot disable the audit triggers', '42501', '', $$ALTER TABLE core_audit_events DISABLE TRIGGER ALL$$, 'orbitpay_api');
 
+SELECT t_ok('the API role can read credentials', $$SELECT count(*) FROM access_credentials$$, 'orbitpay_api');
+SELECT t_expect('the API role cannot create a credential', '42501', '', $$SELECT t_cred('crd_' || repeat('d', 26))$$, 'orbitpay_api');
+SELECT t_expect('the API role cannot revoke a credential', '42501', '',
+	$$UPDATE access_credentials SET revoked_at = '2030-01-02 00:00:00+00' WHERE id = 'crd_' || repeat('b', 26)$$, 'orbitpay_api');
+SELECT t_expect('the API role cannot change a credential', '42501', '', $$UPDATE access_credentials SET scope = 'approver'$$, 'orbitpay_api');
+SELECT t_expect('the API role cannot delete a credential', '42501', '', $$DELETE FROM access_credentials$$, 'orbitpay_api');
+SELECT t_expect('the API role cannot truncate the credentials', '42501', '', $$TRUNCATE access_credentials$$, 'orbitpay_api');
+
 -- ---------------------------------------------------------------- 6. no key material
 SELECT t_true('no column is named like key material, a credential or a token',
-	NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name LIKE 'core\_%'
+	NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name ~ '^(core|access)\_'
 		AND column_name ~* '(secret|seed|mnemonic|private|passphrase|signing|credential|token|password|keypair)'));
+SELECT t_true('the credentials table holds an id, a scope, a subject, a keyed hash and two times: nothing else',
+	(SELECT array_agg(column_name::text ORDER BY column_name) FROM information_schema.columns WHERE table_name = 'access_credentials')
+		= ARRAY['created_at', 'id', 'revoked_at', 'scope', 'subject_id', 'verifier_hash']);
 SELECT t_true('the only column with "key" in its name is the client-chosen idempotency key',
 	(SELECT array_agg(column_name::text ORDER BY column_name) FROM information_schema.columns
-		WHERE table_name LIKE 'core\_%' AND column_name ~* 'key') = ARRAY['idempotency_key']);
+		WHERE table_name ~ '^(core|access)\_' AND column_name ~* 'key') = ARRAY['idempotency_key']);
 SELECT t_true('no column can hold arbitrary documents or binary data (json, jsonb, bytea, xml)',
-	NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name LIKE 'core\_%' AND data_type IN ('json', 'jsonb', 'bytea', 'xml')));
+	NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name ~ '^(core|access)\_' AND data_type IN ('json', 'jsonb', 'bytea', 'xml')));
 
 ROLLBACK;
 \echo schema tests: all passed

@@ -23,6 +23,11 @@ type Prefix string
 const (
 	PrefixAgent         Prefix = "agt"
 	PrefixPaymentIntent Prefix = "pi"
+	// PrefixCredential names an API credential (services/access). The id is public: it is the
+	// part of a presented credential that says which row to check; the secret part is not an ID.
+	PrefixCredential Prefix = "crd"
+	// PrefixApprover names a human approver (EPIC-06). Only the credential scope uses it so far.
+	PrefixApprover Prefix = "apv"
 )
 
 // valid reports whether p is 2 to 5 lowercase ASCII letters.

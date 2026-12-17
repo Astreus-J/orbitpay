@@ -77,10 +77,10 @@ else
 fi
 rm -f "$out"
 
-# 2b. Every constraint of the core_ tables is named in the SQL tests, so a later migration cannot
+# 2b. Every constraint of the core_ and access_ tables is named in the SQL tests, so a later migration cannot
 # add one without a test (the file explains the two that are named only in a comment).
 untested=""
-for c in $(owner "$db" -Atq -c "SELECT conname FROM pg_constraint WHERE contype IN ('c', 'u', 'p', 'f') AND conrelid::regclass::text LIKE 'core\_%' ORDER BY conname"); do
+for c in $(owner "$db" -Atq -c "SELECT conname FROM pg_constraint WHERE contype IN ('c', 'u', 'p', 'f') AND conrelid::regclass::text ~ '^(core|access)\_' ORDER BY conname"); do
 	grep -q -F "$c" db/tests/schema.sql || untested="$untested $c"
 done
 check "every constraint is named in db/tests/schema.sql${untested:+ (missing:$untested)}" "$([ -z "$untested" ] && echo ok || echo no)"
