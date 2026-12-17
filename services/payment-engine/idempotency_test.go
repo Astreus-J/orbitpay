@@ -46,6 +46,36 @@ func TestDigestVector(t *testing.T) {
 	}
 }
 
+// Values that need quoting: a quote, a backslash, a newline, a printable multi-byte character
+// and a byte that is not UTF-8. The expected hash was computed outside the Go code, with the
+// quoting rules of strconv.Quote written out by hand (a printable rune stays as it is).
+func TestDigestVectorWithValuesThatNeedQuoting(t *testing.T) {
+	f := newFixture(t)
+	agent := mustParseID(t, kernel.PrefixAgent, "agt_"+strings.Repeat("a", 26))
+	terms := f.terms()
+	terms.AgentID = agent
+	terms.Amount = f.money(f.usdc, "10")
+	terms.Payee.Address = "x\"y\\z\n\u00e9\xff"
+	terms.ExpiresAt = time.Date(2026, 12, 17, 13, 0, 0, 123456789, time.UTC)
+	const want = "73a6651bf2670e2a1844cfbba171eaad705edf698eaac2469c9e05216975886e"
+	if got := terms.Digest(); got != RequestDigest(want) {
+		t.Errorf("digest = %s; want %s", got, want)
+	}
+}
+
+func TestRequestDigestShape(t *testing.T) {
+	f := newFixture(t)
+	if d := f.terms().Digest(); !d.IsValid() {
+		t.Errorf("a computed digest must be valid: %q", d)
+	}
+	for _, bad := range []RequestDigest{"", "abc", RequestDigest(strings.Repeat("A", 64)), RequestDigest(strings.Repeat("g", 64)),
+		RequestDigest(strings.Repeat("a", 63)), RequestDigest(strings.Repeat("a", 65)), RequestDigest(strings.Repeat("a", 63) + "\n")} {
+		if bad.IsValid() {
+			t.Errorf("%q must not be a valid digest", bad)
+		}
+	}
+}
+
 // Every field of the terms is part of the digest, and so is the time zone only through the
 // instant: the same instant in another zone is the same request.
 func TestDigestCoversEveryField(t *testing.T) {
@@ -358,5 +388,69 @@ func TestParallelCreatesWithOneKeyMakeOneIntent(t *testing.T) {
 	}
 	if created != 1 || len(store.intents) != 1 {
 		t.Errorf("%d creators, %d intents stored; want 1 and 1", created, len(store.intents))
+	}
+}
+
+// lookupSpy counts the store's key lookups.
+type lookupSpy struct {
+	*memStore
+	mu      sync.Mutex
+	lookups int
+}
+
+func (l *lookupSpy) FindByKey(ctx context.Context, agent kernel.ID, key IdempotencyKey) (KeyedIntent, error) {
+	l.mu.Lock()
+	l.lookups++
+	l.mu.Unlock()
+	return l.memStore.FindByKey(ctx, agent, key)
+}
+
+// The digest reads every free-form string of the terms, so it must never run on a string that
+// validation would refuse as too long: an oversized field is refused before it is hashed, and
+// before the key is looked up (the lookup needs the digest).
+func TestOversizedFieldsAreRefusedBeforeTheDigest(t *testing.T) {
+	f := newFixture(t)
+	huge := strings.Repeat("A", 1<<20)
+	for name, mutate := range map[string]func(*Terms){
+		"payer network":      func(t *Terms) { t.Payer.Network = kernel.Network(huge) },
+		"payer address":      func(t *Terms) { t.Payer.Address = huge },
+		"payee network":      func(t *Terms) { t.Payee.Network = kernel.Network(huge) },
+		"payee address":      func(t *Terms) { t.Payee.Address = huge },
+		"protocol kind":      func(t *Terms) { t.Protocol.Kind = ProtocolKind(huge) },
+		"protocol reference": func(t *Terms) { t.Protocol = ProtocolContext{Kind: ProtocolX402, Reference: huge} },
+	} {
+		spy := &lookupSpy{memStore: newMemStore()}
+		terms := f.terms()
+		mutate(&terms)
+		var ve *ValidationError
+		if _, _, err := idemService(t, f, spy).CreateIntent(context.Background(), newKey(), terms); !errors.As(err, &ve) {
+			t.Errorf("%s: err = %v; want a *ValidationError", name, err)
+		}
+		if spy.lookups != 0 || spy.calls != 0 {
+			t.Errorf("%s: %d lookups, %d writes; an oversized field must be refused before both", name, spy.lookups, spy.calls)
+		}
+	}
+	// At the bound, the terms are still digested and looked up.
+	spy := &lookupSpy{memStore: newMemStore()}
+	terms := f.terms()
+	terms.Payer.Address = strings.Repeat("A", maxAccountField)
+	_, _, _ = idemService(t, f, spy).CreateIntent(context.Background(), newKey(), terms)
+	if spy.lookups != 1 {
+		t.Errorf("a field exactly at the bound: %d lookups; want 1", spy.lookups)
+	}
+}
+
+func TestWithinBoundsMatchesValidation(t *testing.T) {
+	f := newFixture(t)
+	at := f.terms()
+	at.Payer.Address = strings.Repeat("A", maxAccountField)
+	at.Protocol = ProtocolContext{Kind: ProtocolX402, Reference: strings.Repeat("r", maxProtocolReference)}
+	if !at.withinBounds() {
+		t.Error("terms at the bounds must be within them")
+	}
+	over := at
+	over.Protocol.Reference += "r"
+	if over.withinBounds() {
+		t.Error("a reference one byte over must not be within the bounds")
 	}
 }

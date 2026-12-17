@@ -57,6 +57,12 @@ func (k IdempotencyKey) IsZero() bool { return k.s == "" }
 // RequestDigest identifies the terms of a request: 64 lower-case hex characters.
 type RequestDigest string
 
+// IsValid reports whether d has the shape Terms.Digest produces: 64 lower-case hex characters,
+// which is also what the database requires.
+func (d RequestDigest) IsValid() bool {
+	return len(d) == 64 && onlyBytes(string(d), func(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' })
+}
+
 // digestVersion is the first line of every digested request: a change of format changes it.
 const digestVersion = "orbitpay.request.v1"
 
@@ -107,6 +113,19 @@ type KeyedIntent struct {
 	// Intent is the intent as it is now, not as it was when created: it may have moved on.
 	Intent Intent
 	Digest RequestDigest
+}
+
+// withinBounds reports whether every free-form string of the terms is no longer than the
+// bound validation applies to it (maxAccountField for networks, addresses and the protocol
+// kind, maxProtocolReference for the reference). The other fields are built by constructors
+// that bound them. Digest reads all of them, so it must not run on terms that fail this.
+func (t Terms) withinBounds() bool {
+	for _, v := range []string{string(t.Payer.Network), t.Payer.Address, string(t.Payee.Network), t.Payee.Address, string(t.Protocol.Kind)} {
+		if len(v) > maxAccountField {
+			return false
+		}
+	}
+	return len(t.Protocol.Reference) <= maxProtocolReference
 }
 
 // hasAgent reports whether the terms carry something that can be an agent id, which an

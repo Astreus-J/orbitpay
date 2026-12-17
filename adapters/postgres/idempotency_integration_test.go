@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Astreus-J/orbitpay/services/kernel"
 	paymentengine "github.com/Astreus-J/orbitpay/services/payment-engine"
 	"github.com/Astreus-J/orbitpay/services/payment-engine/lifecycle"
@@ -278,12 +280,16 @@ func TestParallelCreatesWithDistinctKeysAllSucceed(t *testing.T) {
 	const callers = 30
 	ids := make([]kernel.ID, callers)
 	errs := make([]error, callers)
+	keys := make([]paymentengine.IdempotencyKey, callers)
+	for n := range keys {
+		keys[n] = key(t, "distinct-"+strings.Repeat("x", n)) // on the test goroutine: key may call t.Fatal
+	}
 	var wg sync.WaitGroup
 	for n := range ids {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			i, replayed, err := s.CreateIntent(context.Background(), key(t, "distinct-"+strings.Repeat("x", n)), e.terms())
+			i, replayed, err := s.CreateIntent(context.Background(), keys[n], e.terms())
 			if replayed {
 				errs[n] = errors.New("replayed")
 			} else {
@@ -372,5 +378,83 @@ func TestAPIRoleCannotChangeOrRemoveAKey(t *testing.T) {
 		if _, err := e.db.api.Exec(ctx, stmt); err == nil {
 			t.Errorf("the API role could %s", name)
 		}
+	}
+}
+
+// The guards that keep an unkeyed or malformed creation out of the store. They must refuse
+// before a transaction is opened: the store here sits on a closed pool, so a call that reaches
+// the database fails at "begin" and a call refused by a guard does not.
+func TestCreateWithKeyRefusesWhatTheEngineNeverSendsBeforeOpeningATransaction(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, _ := kernel.RandomIDs{}.NewID(kernel.PrefixPaymentIntent)
+	i, err := paymentengine.NewIntent(id, e.terms(), e.clock.Now(), e.rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pgxpool.NewWithConfig(ctx, e.db.api.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+	closed, err := NewStore(p, e.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	good := e.terms().Digest()
+	if err := closed.CreateWithKey(ctx, key(t, "k-guard"), good, i); err == nil || !strings.Contains(err.Error(), "begin") {
+		t.Fatalf("control: a valid call on a closed pool: err = %v; want a failure at begin", err)
+	}
+	for name, c := range map[string]struct {
+		key    paymentengine.IdempotencyKey
+		digest paymentengine.RequestDigest
+		intent paymentengine.Intent
+	}{
+		"zero key":          {paymentengine.IdempotencyKey{}, good, i},
+		"empty digest":      {key(t, "k-guard"), "", i},
+		"short digest":      {key(t, "k-guard"), "abc", i},
+		"upper-case digest": {key(t, "k-guard"), paymentengine.RequestDigest(strings.ToUpper(string(good))), i},
+		"zero intent":       {key(t, "k-guard"), good, paymentengine.Intent{}},
+	} {
+		err := closed.CreateWithKey(ctx, c.key, c.digest, c.intent)
+		if err == nil || strings.Contains(err.Error(), "begin") {
+			t.Errorf("%s: err = %v; want a refusal before any transaction", name, err)
+		}
+	}
+}
+
+func TestCancelledContextCreatesNothing(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := e.service(t).CreateIntent(ctx, key(t, "order-6001"), e.terms()); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v; want context.Canceled", err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM core_payment_intents`); n != 0 {
+		t.Errorf("%d intents under a cancelled context", n)
+	}
+}
+
+// A key whose intent row this code cannot read is an error, never a replay of something else.
+func TestReplayOfAnUnreadableIntentIsReportedCorrupt(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := e.service(t)
+	terms := e.terms()
+	k := key(t, "order-7001")
+	i, _, err := s.CreateIntent(ctx, k, terms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.admin.Exec(ctx, `ALTER TABLE core_payment_intents DROP CONSTRAINT core_payment_intents_expires_after_creation`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.admin.Exec(ctx, `UPDATE core_payment_intents SET expires_at = created_at WHERE id = $1`, i.ID().String()); err != nil {
+		t.Fatal(err)
+	}
+	got, replayed, err := s.CreateIntent(ctx, k, terms)
+	if !errors.Is(err, paymentengine.ErrCorruptIntent) || replayed || !got.IsZero() {
+		t.Errorf("got %v replayed %v err %v; want ErrCorruptIntent and no intent", got.ID(), replayed, err)
 	}
 }

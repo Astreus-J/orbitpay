@@ -85,12 +85,18 @@ func (s *Service) CreateIntent(ctx context.Context, key IdempotencyKey, t Terms)
 	if key.IsZero() {
 		return Intent{}, false, fmt.Errorf("%w: missing", ErrInvalidIdempotencyKey)
 	}
-	digest := t.Digest()
 
-	// Without a usable agent there is no key to look up: validation reports it.
-	if t.hasAgent() {
-		if found, ok, err := s.replay(ctx, key, digest, t.AgentID); err != nil || ok {
-			return found, ok, err
+	// The digest reads every caller-supplied string, so it is computed only for terms whose
+	// strings are within the bounds validation enforces: an oversized field is refused by
+	// validation below, as cheaply as it always was, before anything hashes it. Without a
+	// usable agent there is no key to look up either: validation reports that too.
+	var digest RequestDigest
+	if t.withinBounds() {
+		digest = t.Digest()
+		if t.hasAgent() {
+			if found, ok, err := s.replay(ctx, key, digest, t.AgentID); err != nil || ok {
+				return found, ok, err
+			}
 		}
 	}
 
@@ -98,6 +104,11 @@ func (s *Service) CreateIntent(ctx context.Context, key IdempotencyKey, t Terms)
 	t, err = t.normalize(now, s.rules)
 	if err != nil {
 		return Intent{}, false, err
+	}
+	if digest == "" {
+		// Unreachable while normalize refuses everything withinBounds refuses; kept so a
+		// future gap between the two cannot store an intent without its digest.
+		return Intent{}, false, errors.New("paymentengine: terms passed validation but exceed the digest bounds")
 	}
 	id, err := s.ids.NewID(kernel.PrefixPaymentIntent)
 	if err != nil {

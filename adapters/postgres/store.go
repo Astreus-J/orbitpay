@@ -50,8 +50,8 @@ func (s *Store) CreateWithKey(ctx context.Context, key paymentengine.Idempotency
 	if i.IsZero() || i.State() != lifecycle.Requested {
 		return errors.New("postgres: only a new intent in REQUESTED can be created")
 	}
-	if key.IsZero() || digest == "" {
-		return errors.New("postgres: an intent is created with an idempotency key and a request digest")
+	if key.IsZero() || !digest.IsValid() {
+		return errors.New("postgres: an intent is created with an idempotency key and a valid request digest")
 	}
 	ev, err := paymentengine.CreationEvent(i)
 	if err != nil {
