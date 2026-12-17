@@ -46,6 +46,19 @@ AuditEvent  (append-only; every state change and every decision)
 | `ID` | `<prefix>_<26 lowercase base32 chars>` (128 bits), for example `pi_...`. A struct with no exported fields: the only sources are `ParseID(want, s)`, which rejects other kinds and non-canonical spellings, and an `IDGenerator`. The zero `ID` is invalid. Prefixes `agt` and `pi` are reserved for the Agent and PaymentIntent entities that arrive with EPIC-02. |
 | `Clock`, `IDGenerator` | Interfaces domain code receives. `SystemClock` (wall time only: compare instants, do not measure durations with it) and `RandomIDs` for production; `FakeClock` and `SequentialIDs` for deterministic tests. |
 
+## PaymentIntent and its creation (implemented)
+
+`services/payment-engine` (package `paymentengine`) implements the `PaymentIntent` aggregate and the creation use case. Implemented now: the core terms, the `REQUESTED` start state, validation, and the ports. Not yet: the idempotency key (E02-05), persistence and state compare-and-set (E02-03, E02-06), policy and execution (EPIC-06, E02-10).
+
+| Aspect | Rule |
+|---|---|
+| Terms | `agent_id`, `payer` and `payee` (`AccountRef`: network + address), `amount` (`Money` in the source asset), `destination` (asset the payee receives), `protocol` (kind + opaque reference), `expires_at`. Immutable: there are no setters and accessors return copies. Changing a term means a new intent. |
+| Start state | `REQUESTED`. The route (`SINGLE_CHAIN` or `CROSS_CHAIN`) is derived: it is cross-chain exactly when the destination asset is on another network. |
+| Validation | Positive amount; source and destination assets enabled in the `Catalog`; a route from source to destination enabled (same network means the same asset, there is no swap; cross-network routes must be listed explicitly); payer on the source network and payee on the destination network; each address is validated and **canonicalised** per network by the `Catalog` (`CanonicalAddress`), and only the canonical form is stored and compared; network and address are capped at 256 bytes before any catalog sees them; payer is not payee (compared in canonical form, so two spellings of one account are one account); expiry present, in the future and at most `MaxExpiry` ahead; protocol kind is `direct` (no reference) or `x402` (a reference to the requirement it answers is required); there is no `mpp` kind because that integration has not passed its gate. Violation fields use one scheme: `payer.network`, `payer.address`, `payee.network`, `payee.address`, `amount`, `amount.asset`, `destination`, `expires_at`, `protocol`, `agent_id`. All violations are returned together in a `*ValidationError` whose sentinel errors (`ErrInvalidAmount`, `ErrInvalidAddress`, ...) match with `errors.Is`. |
+| Ports | `IntentStore` (`Create`, returns `ErrIntentExists`), `Catalog`, and the kernel's `Clock` and `IDGenerator`. Implementations of `Catalog` and `IntentStore` must be safe for concurrent use. The module never imports adapters or apps. |
+| Failure kinds | Invalid terms are a `*ValidationError`, returned before an id is generated or the store is called. A failing store or id source is returned wrapped and is never a validation error. |
+| Not here | Real address formats. The Stellar canonicaliser belongs to the Stellar adapter (E03-03) and is injected through the `Catalog`; until then only test doubles exist. An asset is matched on network, id **and decimals**, and error messages show the decimals. |
+
 ## Invariants
 
 1. A `PaymentIntent` has exactly one state at a time and the state changes only through the [lifecycle](payment-lifecycle.md) transition table.
