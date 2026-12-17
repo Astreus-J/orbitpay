@@ -7,7 +7,7 @@ Status: **Proposed** ([ADR-0010](../decisions/0010-stellar-integration-strategy.
 Domain code never imports a blockchain SDK. Each network sits behind a port, implemented by one adapter, so adding a network means adding an adapter and a capability entry, not touching the core.
 
 ```text
-payment-engine / settlement ──▶ ChainClient (port) ◀── adapters/stellar ──▶ stellar/go rpcclient ──▶ Soroban RPC
+payment-engine / settlement ──▶ ChainClient (port) ◀── adapters/stellar ──▶ go-stellar-sdk rpcclient ──▶ Soroban RPC
 interoperability            ──▶ BridgeAdapter (port) ◀── adapters/cctp | adapters/layerzero
 ```
 

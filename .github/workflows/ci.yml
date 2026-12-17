@@ -35,6 +35,14 @@ jobs:
       - run: go vet ./...
       - run: go build ./...
       - run: go test ./... -race -count=1
+      # The Gate S spike is its own module, so ./... above does not reach it. Build, vet and test it
+      # (offline tests only) so it cannot rot; it is never run in CI because it needs the network.
+      - name: gate-s spike
+        working-directory: scripts/spikes/gate-s
+        run: |
+          go vet ./...
+          go build -o /dev/null .
+          go test ./... -race -count=1
 
   go-lint:
     name: go-lint

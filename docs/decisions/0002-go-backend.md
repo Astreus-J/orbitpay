@@ -9,7 +9,7 @@ Accepted. One consequence is flagged below as an open item: Go ecosystem coverag
 
 ## Context
 
-The backend is a long-running, concurrent, network-heavy service that must be simple to operate and easy to test. The Stellar project maintains a Go SDK (`github.com/stellar/go`, Apache-2.0, including an `rpcclient` package for Soroban RPC), verified on GitHub on 2026-12-15.
+The backend is a long-running, concurrent, network-heavy service that must be simple to operate and easy to test. The Stellar project maintains a Go SDK (`github.com/stellar/go-stellar-sdk`, Apache-2.0, including an `rpcclient` package for Soroban RPC; it replaces the deprecated `github.com/stellar/go`, see [ADR-0010](0010-stellar-integration-strategy.md)), verified on GitHub on 2026-12-15 and used on testnet on 2026-12-17.
 
 Gaps found while assessing integrations (2026-12-15):
 
