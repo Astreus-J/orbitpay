@@ -16,7 +16,7 @@ import (
 // reaches only what it lists below. A change to the list is a decision to make on purpose.
 func TestTheAdapterCannotHoldOrUseAKey(t *testing.T) {
 	allowed := map[string]bool{
-		"context": true, "errors": true, "fmt": true, "net": true, "net/http": true, "net/url": true, "strings": true, "time": true,
+		"context": true, "errors": true, "fmt": true, "math": true, "net": true, "net/http": true, "net/url": true, "strings": true, "time": true,
 		"github.com/stellar/go-stellar-sdk/clients/rpcclient":         true,
 		"github.com/stellar/go-stellar-sdk/network":                   true,
 		"github.com/stellar/go-stellar-sdk/protocols/rpc":             true,

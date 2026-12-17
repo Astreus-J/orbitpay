@@ -89,12 +89,12 @@ paths:
             schema:
               $ref: "#/components/schemas/CreatePaymentIntentRequest"
             example:
-              payer: { network: "stellar:testnet", address: "GAAAAAAAAAAA" }
-              payee: { network: "stellar:testnet", address: "GBBBBBBBBBBB" }
+              payer: { network: "stellar:testnet", address: "GATEEBIXIXVQUJX4DA2SBI7IZTAK7JOA6RCEUUTEOHQPKPSDBORCFJUK" }
+              payee: { network: "stellar:testnet", address: "GCCQQU55DJ24AQ5M3JGGB7TQRJCH3VTOJMVBNRQ2IIKLDVSJNTBUVPES" }
               amount:
                 value: "100000000"
-                asset: { network: "stellar:testnet", id: "USDC", decimals: 7 }
-              destination: { network: "stellar:testnet", id: "USDC", decimals: 7 }
+                asset: { network: "stellar:testnet", id: "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5", decimals: 7 }
+              destination: { network: "stellar:testnet", id: "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5", decimals: 7 }
               protocol: { kind: direct }
               expires_at: "2026-12-17T13:00:00Z"
       responses:

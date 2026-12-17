@@ -33,6 +33,8 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
+      - name: vet the fixture recorder (build tag record, never run in CI)
+        run: go vet -tags record ./adapters/stellar
       - run: go build ./...
       - run: go test ./... -race -count=1
       # The Gate S spike is its own module, so ./... above does not reach it. Build, vet and test it

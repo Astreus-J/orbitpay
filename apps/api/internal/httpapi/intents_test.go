@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Astreus-J/orbitpay/adapters/stellar"
 	"github.com/Astreus-J/orbitpay/services/access"
 	"github.com/Astreus-J/orbitpay/services/kernel"
 	paymentengine "github.com/Astreus-J/orbitpay/services/payment-engine"
@@ -111,8 +112,16 @@ func newIntentEnv(t *testing.T) *intentEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := paymentengine.NewStaticCatalog([]kernel.Asset{usdc}, nil,
-		map[kernel.Network]paymentengine.AddressCanonicalizer{kernel.StellarTestnet: testStellarAddress})
+	// The catalog holds a made-up asset and a 12-character address form, which most tests use, and
+	// also what the real deployment enables (the Stellar adapter's assets and address check), so
+	// that the example in the OpenAPI document is accepted exactly as written.
+	catalog, err := paymentengine.NewStaticCatalog(append([]kernel.Asset{usdc}, stellar.TestnetAssets()...), nil,
+		map[kernel.Network]paymentengine.AddressCanonicalizer{kernel.StellarTestnet: func(a string) (string, error) {
+			if canonical, err := stellar.CanonicalAddress(a); err == nil {
+				return canonical, nil
+			}
+			return testStellarAddress(a)
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}

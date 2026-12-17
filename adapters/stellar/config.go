@@ -43,7 +43,8 @@ type Config struct {
 	// Passphrase must be the Stellar testnet's. It is a safeguard, not a choice: the client refuses
 	// any other, and refuses an endpoint that reports any other.
 	Passphrase string
-	// HTTPClient is used for every call. Nil means a client with DefaultTimeout.
+	// HTTPClient is used for every call. Nil means a client with DefaultTimeout. Whatever it is, a
+	// call whose context has no deadline is cut off after DefaultTimeout.
 	HTTPClient *http.Client
 	// ValidityLedgers is how many ledgers a prepared transaction stays valid for.
 	ValidityLedgers uint32

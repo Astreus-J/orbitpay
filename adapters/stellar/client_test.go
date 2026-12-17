@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -687,5 +689,119 @@ func TestOwnsTheCallRefusesAFunctionThatIsNotAContractCall(t *testing.T) {
 	e.RootInvocation.Function = xdr.SorobanAuthorizedFunction{Type: xdr.SorobanAuthorizedFunctionTypeSorobanAuthorizedFunctionTypeContractFn} // no body
 	if ownsTheCall(e, in) {
 		t.Error("an entry with no call was accepted")
+	}
+}
+
+// --- findings of the review of #158 ---
+
+func TestPrepareRefusesALatestLedgerThatCannotBeBoundedSafely(t *testing.T) {
+	// A bound that wrapped to 0 is read by the SDK as "no bound": a transaction that never expires.
+	f := loadFixture(t, "native_ok")
+	for name, seq := range map[string]uint64{
+		"zero":                          0,
+		"one that wraps to the bound 0": uint64(math.MaxUint32) - DefaultValidityLedgers,
+		"the largest sequence":          math.MaxUint32,
+	} {
+		c := connect(t, replay(t, f, map[string]func() answer{"getLatestLedger": func() answer {
+			return answer{result: map[string]any{"id": "00", "protocolVersion": 25, "sequence": seq}}
+		}}))
+		p, err := c.Prepare(bg, f.request(t))
+		if !errors.Is(err, chain.ErrUnavailable) || len(p.Payload) != 0 {
+			t.Errorf("%s: got %d, %v; want ErrUnavailable and no payload", name, p.ValidUntil, err)
+		}
+	}
+	// The highest sequence that still has room for its whole window is accepted, with a bound.
+	seq := uint64(math.MaxUint32) - DefaultValidityLedgers - 1
+	c := connect(t, replay(t, f, map[string]func() answer{"getLatestLedger": func() answer {
+		return answer{result: map[string]any{"id": "00", "protocolVersion": 25, "sequence": seq}}
+	}}))
+	p, err := c.Prepare(bg, f.request(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lb := decode(t, p).ToXDR().V1.Tx.Cond.V2
+	if lb == nil || lb.LedgerBounds == nil || uint64(lb.LedgerBounds.MaxLedger) != seq+DefaultValidityLedgers+1 || p.ValidUntil != seq+DefaultValidityLedgers {
+		t.Errorf("bounds = %+v, ValidUntil = %d", lb, p.ValidUntil)
+	}
+}
+
+func TestPrepareRefusesAnAccountEntryForAnotherAccount(t *testing.T) {
+	f := loadFixture(t, "native_ok")
+	other := keypair.MustRandom().Address()
+	var m struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	if err := json.Unmarshal(f.Calls["getLedgerEntries"], &m); err != nil || len(m.Entries) == 0 {
+		t.Fatal(err)
+	}
+	var data xdr.LedgerEntryData
+	if err := xdr.SafeUnmarshalBase64(m.Entries[0]["xdr"].(string), &data); err != nil {
+		t.Fatal(err)
+	}
+	data.Account.AccountId = xdr.MustAddress(other)
+	enc, err := xdr.MarshalBase64(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Entries[0]["xdr"] = enc
+	c := connect(t, replay(t, f, map[string]func() answer{"getLedgerEntries": func() answer { return answer{result: m} }}))
+	if _, err := c.Prepare(bg, f.request(t)); !errors.Is(err, chain.ErrUnavailable) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPrepareRefusesResourceDataThatOffersLessThanTheSimulatedMinimum(t *testing.T) {
+	f := loadFixture(t, "native_ok")
+	var sim struct {
+		MinResourceFee string `json:"minResourceFee"`
+	}
+	if err := json.Unmarshal(f.Calls["simulateTransaction"], &sim); err != nil {
+		t.Fatal(err)
+	}
+	min := mustInt(t, sim.MinResourceFee)
+	for name, c := range map[string]struct {
+		fee  int64
+		want error
+	}{"one stroop short": {min - 1, chain.ErrSimulationFailed}, "far short": {1, chain.ErrSimulationFailed}, "exactly the minimum": {min, nil}} {
+		srv := replay(t, f, simulation(t, f, func(m map[string]any) {
+			var data xdr.SorobanTransactionData
+			if err := xdr.SafeUnmarshalBase64(m["transactionData"].(string), &data); err != nil {
+				t.Fatal(err)
+			}
+			data.ResourceFee = xdr.Int64(c.fee)
+			s, err := xdr.MarshalBase64(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m["transactionData"] = s
+		}))
+		if _, err := connect(t, srv).Prepare(bg, f.request(t)); !errors.Is(err, c.want) && (c.want != nil || err != nil) {
+			t.Errorf("%s: err = %v; want %v", name, err, c.want)
+		}
+	}
+}
+
+func TestACallWithNoDeadlineIsCutOff(t *testing.T) {
+	// Neither the caller's context nor a caller's HTTP client brings a limit: the call still ends.
+	old := callTimeout
+	callTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { callTimeout = old })
+	f := loadFixture(t, "native_ok")
+	release := make(chan struct{})
+	srv := replay(t, f, map[string]func() answer{"getLatestLedger": func() answer { <-release; return answer{err: "late"} }})
+	c, err := New(bg, Config{RPCURL: srv.URL, Passphrase: network.TestNetworkPassphrase, HTTPClient: &http.Client{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { close(release); _ = c.Close() })
+	done := make(chan error, 1)
+	go func() { _, err := c.Prepare(bg, f.request(t)); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, chain.ErrUnavailable) {
+			t.Errorf("err = %v; want ErrUnavailable, the caller's context did not end", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Prepare waited with no limit")
 	}
 }

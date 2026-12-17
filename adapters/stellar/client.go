@@ -3,6 +3,7 @@ package stellar
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/stellar/go-stellar-sdk/clients/rpcclient"
 	"github.com/stellar/go-stellar-sdk/network"
@@ -13,6 +14,10 @@ import (
 	"github.com/Astreus-J/orbitpay/services/kernel"
 	"github.com/Astreus-J/orbitpay/services/payment-engine/chain"
 )
+
+// callTimeout bounds one RPC call whose context has no deadline. A variable only so a test can
+// shorten it.
+var callTimeout = DefaultTimeout
 
 // Client prepares payments on the Stellar testnet through a Soroban RPC endpoint. It is safe for
 // concurrent use and holds no key.
@@ -99,7 +104,14 @@ func (c *Client) Prepare(ctx context.Context, req chain.PrepareRequest) (chain.P
 	if err != nil {
 		return chain.Prepared{}, err
 	}
-	maxLedger := latest.Sequence + c.cfg.ValidityLedgers + 1 // exclusive: the last valid ledger is maxLedger-1
+	// The ledger is the RPC's word. A sequence of 0 is no ledger, and one so high that the bound
+	// would not fit in 32 bits would wrap to 0, which the SDK reads as "no bound at all": a
+	// transaction that never expires. Both are refused.
+	last := uint64(latest.Sequence) + uint64(c.cfg.ValidityLedgers) // the last ledger that may include it
+	if latest.Sequence == 0 || last+1 > math.MaxUint32 {
+		return chain.Prepared{}, fmt.Errorf("%w: getLatestLedger gave a ledger that cannot be used", chain.ErrUnavailable)
+	}
+	maxLedger := uint32(last) + 1 // exclusive upper bound of the ledger bounds
 
 	op := transferOp(in)
 	build := func(fee int64) (*txnbuild.Transaction, error) {
@@ -155,7 +167,7 @@ func (c *Client) Prepare(ctx context.Context, req chain.PrepareRequest) (chain.P
 		Hash:         h,
 		Payload:      payload,
 		Requirements: []chain.SigningRequirement{{Account: req.Source, Kind: chain.SignTransaction}},
-		ValidUntil:   uint64(maxLedger) - 1,
+		ValidUntil:   last,
 	}, nil
 }
 
@@ -238,6 +250,10 @@ func (c *Client) sequence(ctx context.Context, address string) (int64, error) {
 	if err := xdr.SafeUnmarshalBase64(resp.Entries[0].DataXDR, &entry); err != nil || entry.Type != xdr.LedgerEntryTypeAccount || entry.Account == nil {
 		return 0, fmt.Errorf("%w: the account entry could not be read", chain.ErrUnavailable)
 	}
+	// The entry is the RPC's word too: it must be the account that was asked for.
+	if entry.Account.AccountId.Address() != address {
+		return 0, fmt.Errorf("%w: the account entry is for another account", chain.ErrUnavailable)
+	}
 	return int64(entry.Account.SeqNum), nil
 }
 
@@ -264,6 +280,11 @@ func (c *Client) accept(sim protocol.SimulateTransactionResponse, in input) (xdr
 	// adds the second to the first). Both the simulation's figure and the data's are held to the limit.
 	if data.ResourceFee < 0 || sim.MinResourceFee > c.cfg.MaxFee-c.cfg.InclusionFee || int64(data.ResourceFee) > c.cfg.MaxFee-c.cfg.InclusionFee {
 		return zero, nil, fmt.Errorf("%w: the fee the simulation asks for is above the limit", chain.ErrSimulationFailed)
+	}
+	// The fee the transaction will carry is the one in the data, and the network will not include
+	// a transaction that offers less than the minimum the simulation named.
+	if int64(data.ResourceFee) < sim.MinResourceFee {
+		return zero, nil, fmt.Errorf("%w: the resource data offers less than the simulated minimum fee", chain.ErrSimulationFailed)
 	}
 	var auth []xdr.SorobanAuthorizationEntry
 	if sim.Results[0].AuthXDR != nil {
@@ -350,8 +371,14 @@ func unavailable(ctx context.Context, call string) error {
 // call runs one RPC call and gives up on it when ctx ends. The SDK's client does not always return
 // when its context ends while the endpoint is slow, and a payment engine that cannot stop waiting
 // is worse than one that abandons the answer; the abandoned call finishes in the background, bounded
-// by the HTTP client's timeout, and its result is dropped.
+// by its context, and its result is dropped. A context with no deadline gets callTimeout, so a
+// caller that brings neither a deadline nor an HTTP client with a timeout cannot wait forever.
 func call[T any](ctx context.Context, f func(context.Context) (T, error)) (T, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+	}
 	type result struct {
 		v   T
 		err error
