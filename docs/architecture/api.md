@@ -1,6 +1,6 @@
 # API architecture
 
-Status: conventions are **Accepted** in [ADR-0014](../decisions/0014-api-style-and-errors.md) and partly implemented (`/healthz`, `/v1/meta`, problem details, request IDs). The resource list below is **planned** and will be fixed by the OpenAPI contract as each endpoint lands.
+Status: conventions are **Accepted** in [ADR-0014](../decisions/0014-api-style-and-errors.md) and implemented (`/healthz`, `/v1/meta`, problem details, request IDs, `Idempotency-Key`). Of the resource list below, `POST /v1/payment-intents` and `GET /v1/payment-intents/{id}` are implemented (E02-07); the rest is **planned** and is fixed by the OpenAPI contract as each endpoint lands.
 
 ## Style
 
@@ -8,10 +8,24 @@ Status: conventions are **Accepted** in [ADR-0014](../decisions/0014-api-style-a
 - **Versioning** in the path (`/v1`). Within a major version changes are additive. A breaking change ships as `/v2` with an announced deprecation window for `/v1`. `GET /v1/meta` reports the API version.
 - **Errors** are RFC 9457 `application/problem+json` everywhere, including 404 and 405. Fields: `type` (a stable URN such as `urn:orbitpay:problem:not-found`), `title`, `status`, `detail`, `request_id`. Clients branch on `type`, not on `detail`.
 - **Request IDs.** Every response carries `X-Request-Id`. A well-formed inbound value is propagated; anything else is replaced, so clients cannot inject into logs.
-- **Idempotency.** Mutating payment calls require an `Idempotency-Key` header. Same key and same body returns the original result; same key and a different body is a `409` (`urn:orbitpay:problem:idempotency-key-reused`). Keys are scoped per agent. The rule is implemented in the payment engine ([domain model](domain-model.md#idempotency-implemented)); the endpoint that exposes it is E02-07.
+- **Idempotency.** Mutating payment calls require an `Idempotency-Key` header. Same key and same body returns the original result; same key and a different body is a `409` (`urn:orbitpay:problem:idempotency-key-reused`). Keys are scoped per agent. The rule is implemented in the payment engine ([domain model](domain-model.md#idempotency-implemented)) and exposed by `POST /v1/payment-intents`.
 - **Pagination.** Cursor-based, `limit` capped, stable ordering.
 - **Money** is a string integer in the smallest unit plus asset and decimals. Never a JSON float.
 - **Time** is RFC 3339 UTC.
+
+## Payment intents (implemented, E02-07)
+
+The contract is [`apps/api/openapi/openapi.yaml`](../../apps/api/openapi/openapi.yaml); this is what it does not say in a schema.
+
+- `POST /v1/payment-intents` needs an agent credential and an `Idempotency-Key`. The body has `payer`, `payee` (`network`, `address`), `amount` (`value`, a string integer in the asset's smallest unit, and its `asset`), `destination` (an asset), `protocol` (`kind` `direct` or `x402`, and a `reference`) and `expires_at` (RFC 3339). The agent is the credential's: an `agent_id` in the body is refused, as is any other unknown field.
+- `201` creates; `200` with `Idempotent-Replayed: true` returns the original intent as it is now; `409` `idempotency-key-reused` for the same key with other terms (the answer never repeats either set of terms). Of many parallel calls with one key, one creates.
+- `422` `invalid-payment-intent` carries `errors`: every invalid field at once, each as `{field, code}` (codes such as `invalid_amount`, `unsupported_asset`, `invalid_address`, `invalid_expiry`). The values the caller sent are never echoed. An invalid request does not use up the key.
+- `400` for a missing or invalid key (`idempotency-key-invalid`) or a body that is not the documented JSON (`invalid-request`), `413` above 16 KiB, `415` for a body that is not `application/json`.
+- `GET /v1/payment-intents/{id}`: an agent reads only its own intents. An id that does not exist, is malformed, or belongs to another agent gets the same `404`, decided in the payment engine (`GetIntent`), not in the handler.
+- Failures of a dependency are `500` `internal-error` (the store's message is logged with the request id and never sent) or `503`; the answer to a failed creation says it is safe to retry with the same key.
+- Every answer carries `X-Request-Id`, and the ones that carry an intent or an error are `Cache-Control: no-store`. The domain-to-problem mapping is in one file, `apps/api/internal/httpapi/intents.go`.
+- **No asset is enabled yet.** The catalog the API runs with is empty until the Stellar adapter (E03-03) registers the testnet assets and a real address validator, so every creation currently answers `422` `unsupported_asset`. Nothing in the API invents an address format.
+- The endpoints are served only when the API has its database login and the credential key ([environment-configuration.md](../development/environment-configuration.md)); otherwise those paths are `404` and the log says why.
 
 ## Planned resources
 
@@ -19,8 +33,8 @@ Status: conventions are **Accepted** in [ADR-0014](../decisions/0014-api-style-a
 |---|---|---|
 | `GET /v1/capabilities` | Which protocols, networks and assets this instance supports, with gate status | EPIC-02 |
 | `GET /v1/networks`, `GET /v1/assets` | Network and asset discovery | EPIC-02 |
-| `POST /v1/payment-intents` | Create an intent (idempotent) | EPIC-02 |
-| `GET /v1/payment-intents/{id}` | State, decision, attempts, evidence | EPIC-02 |
+| `POST /v1/payment-intents` | Create an intent (idempotent). **Implemented** | EPIC-02 |
+| `GET /v1/payment-intents/{id}` | State; decision, attempts and evidence follow with their epics. **Implemented** (state and terms) | EPIC-02 |
 | `POST /v1/payment-intents/{id}/execute` | Request execution once authorized | EPIC-02 |
 | `POST /v1/payment-intents/{id}/settlement-report` | Client reports a protocol settlement (for example an x402 response) to be verified | EPIC-04 |
 | `GET /v1/payment-intents/{id}/receipt` | Verified receipt and evidence | EPIC-10 |
@@ -45,8 +59,12 @@ Status: conventions are **Accepted** in [ADR-0014](../decisions/0014-api-style-a
 - Scopes are `agent` and `approver`; a credential has exactly one. Endpoints are wrapped in `httpapi.RequireScope` and receive the `Principal` from `httpapi.PrincipalFrom`.
 - Credentials are issued and revoked with `credctl`, not through the API: the API's database role can only read them.
 
-**Not implemented yet:** writing credential use to the audit log, per-credential rate limiting, ownership checks (they arrive with the first resource endpoint), credential expiry and rotation of the hashing key, an OIDC option for humans.
+**Not implemented yet:** writing credential use to the audit log, per-credential rate limiting, credential expiry and rotation of the hashing key, an OIDC option for humans.
 
 ## Contract testing
 
-The OpenAPI file is the contract. Planned checks: the spec lints in CI; handlers are tested against the spec's schemas; the SDK types are generated from it, so drift fails the build.
+The OpenAPI file is the contract.
+
+- **Lint:** `npm run lint:openapi` (Redocly CLI, version pinned in `package.json`, rules in `redocly.yaml`) runs inside `npm run lint` in CI.
+- **Handlers against the spec:** `apps/api/internal/httpapi/contract_test.go` drives the real handlers and checks every answer against the file: the status must be documented for the operation, the body must satisfy the response's JSON Schema, and the declared headers must be present. A documented response that no test produces fails the suite, and the documented request example must be accepted by the server as written.
+- **Planned:** the SDK types are generated from the file, so drift fails the build (E11-01).

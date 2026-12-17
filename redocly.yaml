@@ -1,0 +1,6 @@
+# Lint rules for the OpenAPI contract (npm run lint:openapi, run by CI in the typescript job).
+extends:
+  - recommended
+rules:
+  # The only server listed is the local development one, on purpose: a deployment adds its own.
+  no-server-example.com: off

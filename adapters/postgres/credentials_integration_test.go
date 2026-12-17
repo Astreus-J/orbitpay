@@ -350,3 +350,23 @@ func TestRevokeFromAClockThatIsBehind(t *testing.T) {
 		t.Errorf("revoke at the creation time: %v", err)
 	}
 }
+
+// The API refuses to start as anything but a plain member of orbitpay_api.
+func TestCheckAPIRole(t *testing.T) {
+	e := newCredEnv(t)
+	ctx := context.Background()
+	if err := CheckAPIRole(ctx, e.db.api); err != nil {
+		t.Errorf("the API's login was refused: %v", err)
+	}
+	if err := CheckAPIRole(ctx, e.db.admin); err == nil {
+		t.Error("the owner (a superuser here) was accepted as the API's login")
+	}
+
+	// A member of orbitpay_api that was also granted write access to the credentials is refused.
+	if _, err := e.db.admin.Exec(ctx, `GRANT INSERT ON access_credentials TO orbitpay_api`); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckAPIRole(ctx, e.db.api); err == nil || !strings.Contains(err.Error(), "write credentials") {
+		t.Errorf("a login that can write credentials: err = %v", err)
+	}
+}

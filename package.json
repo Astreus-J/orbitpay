@@ -9,9 +9,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "lint": "npm run lint --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present && npm run lint:openapi",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "build": "npm run build --workspaces --if-present"
+    "build": "npm run build --workspaces --if-present",
+    "lint:openapi": "redocly lint apps/api/openapi/openapi.yaml"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.95.1"
   }
 }

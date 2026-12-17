@@ -14,6 +14,7 @@ import (
 
 	"github.com/Astreus-J/orbitpay/apps/api/internal/config"
 	"github.com/Astreus-J/orbitpay/apps/api/internal/httpapi"
+	"github.com/Astreus-J/orbitpay/services/kernel"
 )
 
 // version is set at build time: -ldflags "-X main.version=<value>".
@@ -34,17 +35,30 @@ func run() error {
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var routes []httpapi.Option
+	if cfg.Payments.Enabled {
+		var release func()
+		routes, release, err = buildPayments(ctx, cfg.Payments, kernel.SystemClock{}, log)
+		if err != nil {
+			return fmt.Errorf("payment API: %w", err)
+		}
+		defer release()
+		log.Info("payment API enabled", "database", cfg.Payments.DBHost, "max_intent_expiry", cfg.Payments.MaxIntentExpiry.String())
+	} else {
+		log.Warn("payment API disabled: set ORBITPAY_API_DB_PASSWORD and ORBITPAY_CREDENTIAL_SECRET to serve /v1/payment-intents")
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.New(log, version, cfg.StellarNetwork),
+		Handler:           httpapi.New(log, version, cfg.StellarNetwork, routes...),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	errc := make(chan error, 1)
 	go func() {

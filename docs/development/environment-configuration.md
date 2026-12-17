@@ -26,9 +26,29 @@ A blank or whitespace-only value counts as unset.
 
 The tool takes no secret as a flag, because flags show up in process lists.
 
+## Payment API variables (`apps/api`)
+
+The payment-intent endpoints are served only when **both** the API's database password and the credential key are set. Setting one without the other stops the process at start-up; setting neither leaves the API serving `/healthz` and `/v1/meta` only, with a warning in the log.
+
+| Variable | Meaning |
+|---|---|
+| `ORBITPAY_API_DB_PASSWORD_FILE` (preferred) or `ORBITPAY_API_DB_PASSWORD` | Password of the API's own database login. Not the owner's password. |
+| `ORBITPAY_API_DB_USER` | That login, default `orbitpay_app`. |
+| `ORBITPAY_CREDENTIAL_SECRET_FILE` or `ORBITPAY_CREDENTIAL_SECRET` | The credential key, as above. |
+| `ORBITPAY_DB_HOST`, `_PORT`, `_NAME`, `_SSLMODE` | Shared with the owner's settings; the defaults are `127.0.0.1`, `5432`, `orbitpay`, and TLS with certificate checks for any host that is not loopback. |
+| `ORBITPAY_INTENT_MAX_EXPIRY` | Furthest an intent's expiry may lie ahead, default `24h`, at most `720h`. |
+
+The API's login is created once by the operator, with a password that never appears in a migration (migration 00001 creates the group role):
+
+```sql
+CREATE ROLE orbitpay_app LOGIN PASSWORD '...' IN ROLE orbitpay_api;
+```
+
+At start-up the API checks, in the database, that its login is a member of `orbitpay_api`, is not a superuser and cannot write credentials, and refuses to start otherwise: a process that holds the owner's login would defeat the read-only grant that protects the credentials.
+
 ## Planned variables
 
-Database URL for the API, Redis URL, Stellar RPC URL, facilitator URL and API key, attestation service URL. Each arrives with its issue, with a `*_FILE` variant for file-based secrets.
+Redis URL, Stellar RPC URL, facilitator URL and API key, attestation service URL. Each arrives with its issue, with a `*_FILE` variant for file-based secrets.
 
 ## Rules
 

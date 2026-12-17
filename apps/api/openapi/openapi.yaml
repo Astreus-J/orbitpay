@@ -9,15 +9,30 @@ info:
     implementation (see the backlog, EPIC-02).
 
     Every error is an RFC 9457 problem document (`application/problem+json`).
+
+    The payment-intent endpoints are served only by a deployment that has its database and
+    credential key configured (`docs/development/environment-configuration.md`); without them
+    those paths answer `404`. No asset is enabled yet, so creating an intent answers `422` with
+    `unsupported_asset` until the Stellar adapter registers the testnet assets (E03-03).
+
+    Authentication: `Authorization: Bearer <credential>` and nothing else. A credential in a URL
+    is refused with `400` before routing (ADR-0018).
   license:
     name: Apache-2.0
     identifier: Apache-2.0
 servers:
   - url: http://localhost:8080
     description: Local development
+tags:
+  - name: Operations
+    description: Liveness and service description. No credential needed.
+  - name: Payment intents
+    description: Create and read payment intents. Needs an agent credential.
+security: []
 paths:
   /healthz:
     get:
+      tags: [Operations]
       operationId: getHealth
       summary: Liveness probe
       responses:
@@ -36,6 +51,7 @@ paths:
           $ref: "#/components/responses/Problem"
   /v1/meta:
     get:
+      tags: [Operations]
       operationId: getMeta
       summary: Service description
       description: Returns non-secret build and network information.
@@ -48,7 +64,266 @@ paths:
                 $ref: "#/components/schemas/Meta"
         "405":
           $ref: "#/components/responses/Problem"
+  /v1/payment-intents:
+    post:
+      tags: [Payment intents]
+      operationId: createPaymentIntent
+      summary: Create a payment intent
+      description: |
+        Creates an intent in state `REQUESTED` for the calling agent. The agent is the one the
+        credential belongs to; it is never taken from the body (an `agent_id` field is refused).
+
+        `Idempotency-Key` is required. The same agent, key and terms give the same intent however
+        many times they are sent: the first call answers `201`, later ones `200` with
+        `Idempotent-Replayed: true`, returning the intent as it is now. The same key with
+        different terms is `409`. Keys are scoped per agent. An invalid request does not use up
+        the key.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePaymentIntentRequest"
+            example:
+              payer: { network: "stellar:testnet", address: "GAAAAAAAAAAA" }
+              payee: { network: "stellar:testnet", address: "GBBBBBBBBBBB" }
+              amount:
+                value: "100000000"
+                asset: { network: "stellar:testnet", id: "USDC", decimals: 7 }
+              destination: { network: "stellar:testnet", id: "USDC", decimals: 7 }
+              protocol: { kind: direct }
+              expires_at: "2026-12-17T13:00:00Z"
+      responses:
+        "201":
+          description: The intent was created.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+            Location:
+              description: Path of the new intent.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentIntent"
+        "200":
+          description: The key was already used with these terms; the original intent, as it is now.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+            Idempotent-Replayed:
+              description: Always `true`.
+              schema:
+                type: string
+                const: "true"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentIntent"
+        "400":
+          description: >-
+            The Idempotency-Key is missing or invalid (`idempotency-key-invalid`), the body is not
+            the documented JSON (`invalid-request`), or the URL carries a credential
+            (`credential-in-url`).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: >-
+            No credential (`authentication-required`), or one that is malformed, unknown, wrong
+            (`invalid-credential`) or revoked (`credential-revoked`).
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+              description: The Bearer challenge.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The credential is not an agent credential (`insufficient-scope`).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "405":
+          $ref: "#/components/responses/Problem"
+        "409":
+          description: The Idempotency-Key was already used for different terms (`idempotency-key-reused`).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          description: The body is larger than 16 KiB (`request-too-large`).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "415":
+          description: The body is not `application/json` (`unsupported-media-type`).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: >-
+            The terms are invalid (`invalid-payment-intent`). `errors` lists every invalid field.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "500":
+          description: >-
+            The request could not be completed (`internal-error`). It is safe to retry with the
+            same Idempotency-Key.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The credential store is unavailable (`authentication-unavailable`) or the request was cancelled.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/payment-intents/{id}:
+    get:
+      tags: [Payment intents]
+      operationId: getPaymentIntent
+      summary: Read a payment intent
+      description: |
+        An agent reads only its own intents. An id that does not exist, is malformed, or belongs
+        to another agent gets the same `404`: nothing tells a caller which ids are in use.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: A payment intent id (`pi_` followed by 26 base32 characters).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The intent.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentIntent"
+        "400":
+          description: The URL carries a credential (`credential-in-url`).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: As for creating an intent.
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+              description: The Bearer challenge.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The credential is not an agent credential (`insufficient-scope`).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such payment intent (`not-found`), for the calling agent.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "405":
+          $ref: "#/components/responses/Problem"
+        "500":
+          description: The request could not be completed (`internal-error`).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The credential store is unavailable (`authentication-unavailable`) or the request was cancelled.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        An API credential (`opk_...`) in the Authorization header. Issued by the operator with
+        `credctl`; never accepted in a URL.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 1 to 255 printable ASCII characters without spaces. Scoped per agent.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: "^[!-~]+$"
+  headers:
+    RequestId:
+      description: Identifies the request in logs. A well-formed inbound value is propagated.
+      schema:
+        type: string
   schemas:
     Meta:
       type: object
@@ -66,6 +341,159 @@ components:
           type: string
           description: Stellar network the process is configured for.
           enum: [testnet]
+    Account:
+      type: object
+      required: [network, address]
+      description: An address on a network. OrbitPay stores addresses only, never keys.
+      properties:
+        network:
+          type: string
+          description: A CAIP-2 chain id.
+          examples: ["stellar:testnet"]
+        address:
+          type: string
+          maxLength: 256
+    Asset:
+      type: object
+      required: [network, id, decimals]
+      properties:
+        network:
+          type: string
+          examples: ["stellar:testnet"]
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Network-specific asset identifier, printable ASCII without spaces.
+        decimals:
+          type: integer
+          minimum: 0
+          maximum: 18
+    Money:
+      type: object
+      required: [value, asset]
+      properties:
+        value:
+          type: string
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+          description: >-
+            A non-negative integer in the asset's smallest unit, as a string, at most
+            9223372036854775807. Never a float.
+        asset:
+          $ref: "#/components/schemas/Asset"
+    Protocol:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [direct, x402]
+        reference:
+          type: string
+          maxLength: 256
+          description: Opaque pointer chosen by the protocol adapter. Required for `x402`, absent for `direct`.
+    CreatePaymentIntentRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        Fields not listed here are refused. A required field that is missing is reported by the
+        validation (`422`), together with every other invalid field.
+      required: [payer, payee, amount, destination, protocol, expires_at]
+      properties:
+        payer:
+          $ref: "#/components/schemas/Account"
+        payee:
+          $ref: "#/components/schemas/Account"
+        amount:
+          $ref: "#/components/schemas/Money"
+        destination:
+          $ref: "#/components/schemas/Asset"
+        protocol:
+          $ref: "#/components/schemas/Protocol"
+        expires_at:
+          type: string
+          format: date-time
+          description: RFC 3339. Must be in the future and no further ahead than the deployment allows (24 hours by default).
+    PaymentIntent:
+      type: object
+      required: [id, agent_id, state, route, payer, payee, amount, destination, protocol, expires_at, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          pattern: "^pi_[a-z2-7]{26}$"
+        agent_id:
+          type: string
+          pattern: "^agt_[a-z2-7]{26}$"
+        state:
+          type: string
+          enum:
+            - REQUESTED
+            - AUTHORIZED
+            - SUBMITTED
+            - SOURCE_CHAIN_CONFIRMED
+            - MESSAGE_DELIVERED
+            - DESTINATION_CHAIN_SETTLED
+            - VERIFIED
+            - FAILED
+        route:
+          type: string
+          enum: [SINGLE_CHAIN, CROSS_CHAIN]
+        payer:
+          $ref: "#/components/schemas/Account"
+        payee:
+          $ref: "#/components/schemas/Account"
+        amount:
+          $ref: "#/components/schemas/Money"
+        destination:
+          $ref: "#/components/schemas/Asset"
+        protocol:
+          $ref: "#/components/schemas/Protocol"
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    FieldError:
+      type: object
+      required: [field, code]
+      properties:
+        field:
+          type: string
+          description: Path of the invalid field in the request body, such as `amount.value` or `payee.address`.
+        code:
+          type: string
+          description: A stable identifier to branch on. The values the caller sent are never repeated.
+          enum:
+            - required
+            - invalid
+            - invalid_agent
+            - invalid_amount
+            - invalid_asset_id
+            - invalid_decimals
+            - invalid_network
+            - invalid_timestamp
+            - invalid_address
+            - invalid_expiry
+            - invalid_protocol
+            - network_mismatch
+            - same_payer_and_payee
+            - unsupported_asset
+            - unsupported_route
+    ValidationProblem:
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          required: [errors]
+          properties:
+            errors:
+              type: array
+              minItems: 1
+              items:
+                $ref: "#/components/schemas/FieldError"
     Problem:
       type: object
       required: [type, title, status]

@@ -181,3 +181,92 @@ func TestNewServiceRequiresEveryDependency(t *testing.T) {
 		}
 	}
 }
+
+func TestGetIntentIsScopedToTheOwner(t *testing.T) {
+	f := newFixture(t)
+	store := newMemStore()
+	svc, err := NewService(store, f.clock, &kernel.SequentialIDs{}, f.rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	created, _, err := svc.CreateIntent(ctx, newKey(), f.terms())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.GetIntent(ctx, f.agent, created.ID())
+	if err != nil || got.ID() != created.ID() || got.AgentID() != f.agent {
+		t.Fatalf("owner read = %v, %v", got.ID(), err)
+	}
+
+	other, err := (&kernel.SequentialIDs{}).NewID(kernel.PrefixAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other == f.agent {
+		other = mustParseID(t, kernel.PrefixAgent, "agt_ccccccccccccccccccccccccca")
+	}
+	missing := mustParseID(t, kernel.PrefixPaymentIntent, "pi_ddddddddddddddddddddddddda")
+	notAnAgent := created.ID()
+	for name, c := range map[string]struct{ agent, id kernel.ID }{
+		"another agent's intent": {other, created.ID()},
+		"an unknown id":          {f.agent, missing},
+		"the zero agent":         {kernel.ID{}, created.ID()},
+		"an intent id as agent":  {notAnAgent, created.ID()},
+		"the zero id":            {f.agent, kernel.ID{}},
+		"an agent id as id":      {f.agent, f.agent},
+	} {
+		got, err := svc.GetIntent(ctx, c.agent, c.id)
+		if !errors.Is(err, ErrIntentNotFound) || !got.IsZero() {
+			t.Errorf("%s: got %v, %v; want ErrIntentNotFound", name, got.ID(), err)
+		}
+	}
+	// Another agent's intent and an unknown one are the very same error.
+	_, e1 := svc.GetIntent(ctx, other, created.ID())
+	_, e2 := svc.GetIntent(ctx, other, missing)
+	if !errors.Is(e1, ErrIntentNotFound) || e1.Error() != e2.Error() || !errors.Is(e2, ErrIntentNotFound) {
+		t.Errorf("another agent's intent (%v) and an unknown one (%v) must be indistinguishable", e1, e2)
+	}
+}
+
+func TestGetIntentStoreFailureIsNotANotFound(t *testing.T) {
+	f := newFixture(t)
+	boom := errors.New("boom")
+	svc, _ := NewService(&failingGetStore{memStore: newMemStore(), err: boom}, f.clock, &kernel.SequentialIDs{}, f.rules)
+	id := mustParseID(t, kernel.PrefixPaymentIntent, "pi_ddddddddddddddddddddddddda")
+	_, err := svc.GetIntent(context.Background(), f.agent, id)
+	if !errors.Is(err, boom) || errors.Is(err, ErrIntentNotFound) {
+		t.Errorf("err = %v; want the store error, not ErrIntentNotFound", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := svc.GetIntent(ctx, f.agent, id); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: err = %v", err)
+	}
+}
+
+type failingGetStore struct {
+	*memStore
+	err error
+}
+
+func (s *failingGetStore) Get(context.Context, kernel.ID) (Intent, error) { return Intent{}, s.err }
+
+// An agent or an id that cannot be real never reaches the store: it is a not-found without a
+// lookup, so a failing store cannot turn it into an error that tells it apart.
+func TestGetIntentWithAnImpossibleIdentityDoesNotAskTheStore(t *testing.T) {
+	f := newFixture(t)
+	svc, _ := NewService(&failingGetStore{memStore: newMemStore(), err: errors.New("boom")}, f.clock, &kernel.SequentialIDs{}, f.rules)
+	id := mustParseID(t, kernel.PrefixPaymentIntent, "pi_ddddddddddddddddddddddddda")
+	notAnAgent := mustParseID(t, kernel.PrefixPaymentIntent, "pi_eeeeeeeeeeeeeeeeeeeeeeeeea")
+	for name, c := range map[string]struct{ agent, id kernel.ID }{
+		"zero agent":          {kernel.ID{}, id},
+		"agent with a pi_ id": {notAnAgent, id},
+		"zero intent id":      {f.agent, kernel.ID{}},
+		"intent id with agt_": {f.agent, f.agent},
+	} {
+		if _, err := svc.GetIntent(context.Background(), c.agent, c.id); !errors.Is(err, ErrIntentNotFound) {
+			t.Errorf("%s: err = %v; want ErrIntentNotFound without a lookup", name, err)
+		}
+	}
+}
