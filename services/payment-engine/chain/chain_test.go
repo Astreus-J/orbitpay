@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -18,17 +19,20 @@ func usdc(t *testing.T) kernel.Asset {
 }
 
 func TestAmbiguousErrorIsErrAmbiguousAndKeepsTheHash(t *testing.T) {
-	cause := errors.New("timeout")
-	var err error = &AmbiguousError{Hash: "abc", Cause: cause}
-	if !errors.Is(err, ErrAmbiguous) || !errors.Is(err, cause) {
-		t.Errorf("errors.Is: ambiguous=%v cause=%v", errors.Is(err, ErrAmbiguous), errors.Is(err, cause))
+	var err error = &AmbiguousError{Hash: "abc", Cause: ErrUnavailable}
+	if !errors.Is(err, ErrAmbiguous) {
+		t.Error("an AmbiguousError is ErrAmbiguous")
 	}
 	var amb *AmbiguousError
 	if !errors.As(err, &amb) || amb.Hash != "abc" {
 		t.Errorf("errors.As lost the hash: %+v", amb)
 	}
-	if errors.Is(err, ErrRejected) || errors.Is(err, ErrUnavailable) {
-		t.Error("an ambiguous submission must not look rejected or unavailable: those say what happened")
+	// Whatever the cause, it must not lend the error another meaning: those say what happened.
+	for _, cause := range []error{ErrUnavailable, ErrRejected, context.DeadlineExceeded, context.Canceled} {
+		var e error = &AmbiguousError{Hash: "abc", Cause: cause}
+		if errors.Is(e, cause) || errors.Is(e, ErrUnavailable) || errors.Is(e, ErrRejected) {
+			t.Errorf("an ambiguous submission with cause %v also matches it", cause)
+		}
 	}
 	if !strings.Contains(err.Error(), "abc") {
 		t.Errorf("the message does not say which transaction: %q", err)

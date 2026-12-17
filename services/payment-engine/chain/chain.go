@@ -76,6 +76,11 @@ var (
 )
 
 // AmbiguousError is Submit's answer when the outcome is unknown. Hash is what to read next.
+//
+// Cause is for logs only and is deliberately not unwrapped: an error that wraps ErrUnavailable or
+// context.DeadlineExceeded would answer errors.Is for them as well, and a caller that checks those
+// first would take an ambiguous submission for one that is safe to rebuild. The only sentinel an
+// AmbiguousError matches is ErrAmbiguous.
 type AmbiguousError struct {
 	Hash  TxHash
 	Cause error
@@ -87,9 +92,6 @@ func (e *AmbiguousError) Error() string {
 
 // Is makes errors.Is(err, ErrAmbiguous) true.
 func (e *AmbiguousError) Is(target error) bool { return target == ErrAmbiguous }
-
-// Unwrap exposes the cause, for logs; callers decide on ErrAmbiguous, not on the cause.
-func (e *AmbiguousError) Unwrap() error { return e.Cause }
 
 // Account is an address on a network. It names an account; it holds no key.
 type Account struct {

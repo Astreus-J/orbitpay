@@ -83,7 +83,6 @@ func (c *Chain) ClearFaults() {
 func (c *Chain) next(op Op) *Fault {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.calls[op]++
 	q := c.faults[op]
 	if len(q) == 0 {
 		return nil
@@ -99,6 +98,12 @@ func (c *Chain) next(op Op) *Fault {
 	return &snapshot
 }
 
+func (c *Chain) count(op Op) {
+	c.mu.Lock()
+	c.calls[op]++
+	c.mu.Unlock()
+}
+
 func (c *Chain) markHandled(op Op) {
 	c.mu.Lock()
 	c.handled[op]++
@@ -111,6 +116,7 @@ func (c *Chain) markHandled(op Op) {
 // lie applies the fault's lie to the result and says whether it did.
 func run[T any](c *Chain, ctx context.Context, op Op, lost func() error, do func() (T, error), lie func(*Fault, T) (T, bool)) (T, error) {
 	var zero T
+	c.count(op)
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}

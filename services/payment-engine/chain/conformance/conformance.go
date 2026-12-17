@@ -21,6 +21,9 @@ type Harness struct {
 	// NewAccount returns a new account on the network holding amount of the asset (zero is allowed),
 	// funded from a faucet on a test network. It never sees or returns a key.
 	NewAccount func(t *testing.T, asset kernel.Asset, amount int64) chain.Account
+	// UnknownAccount returns a well-formed address that has never existed on the network: valid for
+	// its format (a checksummed address still checksums) but with no account behind it.
+	UnknownAccount func(t *testing.T) chain.Account
 	// Sign returns the signatures the prepared transaction needs, from a test signer.
 	Sign func(t *testing.T, p chain.Prepared) chain.Signed
 	// Settle returns once everything submitted so far is in a closed ledger and final.
@@ -31,6 +34,10 @@ type Harness struct {
 // likes.
 func Run(t *testing.T, newHarness func(t *testing.T) Harness) {
 	t.Helper()
+	// A harness that cannot do what the suite needs is a mistake in the harness, said once.
+	if h := newHarness(t); h.Client == nil || h.NewAccount == nil || h.UnknownAccount == nil || h.Sign == nil || h.Settle == nil {
+		t.Fatal("conformance: the harness needs a Client, NewAccount, UnknownAccount, Sign and Settle")
+	}
 	cases := []struct {
 		name string
 		run  func(t *testing.T, h Harness)
@@ -110,8 +117,7 @@ func balance(t *testing.T, h Harness) {
 	if m.Asset() != a {
 		t.Errorf("balance asset = %v; want %v", m.Asset(), a)
 	}
-	unknown := chain.Account{Network: a.Network(), Address: "NOSUCHACCOUNT" + acct.Address}
-	if _, err := h.Client.Balance(ctx(), unknown, a); !errors.Is(err, chain.ErrAccountNotFound) {
+	if _, err := h.Client.Balance(ctx(), h.UnknownAccount(t), a); !errors.Is(err, chain.ErrAccountNotFound) {
 		t.Errorf("unknown account: err = %v; want ErrAccountNotFound", err)
 	}
 	other, err := kernel.NewAsset(a.Network(), "NOTCARRIED", a.Decimals())

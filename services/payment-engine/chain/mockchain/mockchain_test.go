@@ -81,6 +81,14 @@ func bal(t testing.TB, c *Chain, a chain.Account) int64 {
 // --- the mock passes the suite every chain.Client must pass ---
 
 func TestMockPassesTheConformanceSuite(t *testing.T) {
+	var unknownAsked atomic.Int64
+	defer func() {
+		// The suite must ask the harness for an address that never existed, not invent one: an
+		// invented string is not a valid address on a network that checksums them.
+		if unknownAsked.Load() == 0 {
+			t.Error("the suite never used the harness's UnknownAccount")
+		}
+	}()
 	conformance.Run(t, func(t *testing.T) conformance.Harness {
 		c := newChain(t)
 		return conformance.Harness{
@@ -96,8 +104,9 @@ func TestMockPassesTheConformanceSuite(t *testing.T) {
 				}
 				return a
 			},
-			Sign:   func(_ *testing.T, p chain.Prepared) chain.Signed { return SignAll(p) },
-			Settle: func(*testing.T) { c.Close() },
+			UnknownAccount: func(*testing.T) chain.Account { unknownAsked.Add(1); return account() },
+			Sign:           func(_ *testing.T, p chain.Prepared) chain.Signed { return SignAll(p) },
+			Settle:         func(*testing.T) { c.Close() },
 		}
 	})
 }
@@ -115,8 +124,9 @@ func TestMockWithConfirmationsPassesTheSuiteToo(t *testing.T) {
 				}
 				return a
 			},
-			Sign:   func(_ *testing.T, p chain.Prepared) chain.Signed { return SignAll(p) },
-			Settle: func(*testing.T) { c.Advance(3) },
+			UnknownAccount: func(*testing.T) chain.Account { return account() },
+			Sign:           func(_ *testing.T, p chain.Prepared) chain.Signed { return SignAll(p) },
+			Settle:         func(*testing.T) { c.Advance(3) },
 		}
 	})
 }
@@ -138,6 +148,17 @@ func TestNewRefusesWhatCannotBeAChain(t *testing.T) {
 		if _, err := New(c.net, c.assets); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestAChainWhoseTransactionsCannotBeSubmittedIsRefused(t *testing.T) {
+	if _, err := New(kernel.StellarTestnet, []kernel.Asset{usdc(t)}, WithValidity(0)); err == nil {
+		t.Error("WithValidity(0) accepted")
+	}
+	c := newChain(t, WithValidity(1))
+	_, signed, _, _ := payment(t, c)
+	if _, err := c.Submit(bg, signed); err != nil {
+		t.Errorf("a transaction valid for one ledger, submitted at once: %v", err)
 	}
 }
 
@@ -283,6 +304,15 @@ func TestConcurrentUseIsSafe(t *testing.T) {
 
 // --- every fault mode is reachable ---
 
+// notOnlyAmbiguous checks that an ambiguous submission is nothing else: not "unavailable" and not
+// "rejected", which tell a caller what happened and would let it rebuild a payment that landed.
+func notOnlyAmbiguous(t *testing.T, err error) {
+	t.Helper()
+	if errors.Is(err, chain.ErrUnavailable) || errors.Is(err, chain.ErrRejected) || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("an ambiguous submission also matches another error: %v", err)
+	}
+}
+
 func TestDelayWaitsAndThenAnswersNormally(t *testing.T) {
 	var waited []time.Duration
 	c := newChain(t, WithSleeper(func(ctx context.Context, d time.Duration) error {
@@ -341,6 +371,7 @@ func TestADroppedSubmissionIsAmbiguousAndNeverLanded(t *testing.T) {
 	if !errors.Is(err, chain.ErrAmbiguous) || !errors.As(err, &amb) || amb.Hash != p.Hash {
 		t.Fatalf("err = %v; want ambiguous with the transaction's hash", err)
 	}
+	notOnlyAmbiguous(t, err)
 	c.Close()
 	if r, _ := c.Get(bg, p.Hash); r.Status != chain.StatusNotFound || bal(t, c, dst) != 0 {
 		t.Errorf("a dropped submission landed: %+v", r)
@@ -365,6 +396,7 @@ func TestAnAmbiguousSubmissionLandedAndResubmittingPaysOnce(t *testing.T) {
 	if !errors.Is(err, chain.ErrAmbiguous) || !errors.As(err, &amb) || amb.Hash != p.Hash {
 		t.Fatalf("err = %v; want ambiguous with the transaction's hash", err)
 	}
+	notOnlyAmbiguous(t, err)
 	if r, _ := c.Get(bg, amb.Hash); r.Status != chain.StatusPending {
 		t.Errorf("reading by hash: %s; want pending (it is on the chain)", r.Status)
 	}
@@ -532,5 +564,9 @@ func TestACancelledContextBeatsEveryFault(t *testing.T) {
 	// The fault was not used up by a call that never started.
 	if _, err := c.Get(bg, "x"); !errors.Is(err, chain.ErrUnavailable) {
 		t.Errorf("the fault was lost: %v", err)
+	}
+	// The call that never started was still a call, and never reached the chain.
+	if c.Calls(OpGet) != 2 || c.Handled(OpGet) != 0 {
+		t.Errorf("calls %d handled %d; want 2 and 0", c.Calls(OpGet), c.Handled(OpGet))
 	}
 }

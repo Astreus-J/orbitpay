@@ -50,7 +50,8 @@ type Option func(*Chain)
 // before it is final (default 0: the including ledger is final, as on Stellar).
 func WithConfirmations(n uint32) Option { return func(c *Chain) { c.confirmations = n } }
 
-// WithValidity sets how many ledgers a prepared transaction stays valid (default 10).
+// WithValidity sets how many ledgers a prepared transaction stays valid (default 10, at least 1:
+// with none, nothing prepared could ever be submitted).
 func WithValidity(ledgers uint64) Option { return func(c *Chain) { c.validity = ledgers } }
 
 // WithSleeper replaces the wait that Delay faults perform, so a test need not spend real time.
@@ -87,6 +88,9 @@ func New(network kernel.Network, assets []kernel.Asset, opts ...Option) (*Chain,
 	}
 	for _, o := range opts {
 		o(c)
+	}
+	if c.validity < 1 {
+		return nil, errors.New("mockchain: a transaction must stay valid for at least one ledger")
 	}
 	return c, nil
 }
@@ -150,7 +154,8 @@ func (c *Chain) Pending() int {
 	return len(c.pending)
 }
 
-// Calls is how many times the operation was called, whatever happened to the call.
+// Calls is how many times the operation was called, whatever happened to the call: a call whose
+// context had already ended counts too.
 func (c *Chain) Calls(op Op) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

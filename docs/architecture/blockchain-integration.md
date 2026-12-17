@@ -19,7 +19,7 @@ The port is the `Client` interface in [`services/payment-engine/chain`](../../se
 |---|---|
 | `Describe(ctx)` | Network id (CAIP-2), the assets it carries, and when a result is final (`Finality.Confirmations`: ledgers that must close after the including one; zero on Stellar) |
 | `Prepare(ctx, req)` | Builds an **unsigned** transaction and simulates it. Returns the payload, its hash, who must sign (`SigningRequirement`: whole transaction or an authorization entry) and the last ledger in which it is valid. A payment the network would refuse is `ErrSimulationFailed`, never a payload |
-| `Submit(ctx, signed)` | Returns the transaction's hash, known from the payload even when the outcome is not. `ErrRejected`: definitively not accepted. `ErrAmbiguous` (an `*AmbiguousError` carrying the hash): it may or may not be on the chain, so the next step is `Get`. Submitting the same transaction twice is one transaction |
+| `Submit(ctx, signed)` | Returns the transaction's hash, known from the payload even when the outcome is not. `ErrRejected`: definitively not accepted. `ErrAmbiguous` (an `*AmbiguousError` carrying the hash; it matches no other sentinel, whatever its cause, so a caller that checks `ErrUnavailable` first cannot mistake it for a failure that is safe to rebuild): it may or may not be on the chain, so the next step is `Get`. Submitting the same transaction twice is one transaction |
 | `Get(ctx, hash)` | `not_found`, `pending`, `succeeded` or `failed`, plus the chain's own account of the payment (source, payee, amount, reference), the ledger and the raw result kept as evidence. Unknown hash is a status, not an error. `not_found` proves nothing until the validity window has passed |
 | `Finality(ctx, hash)` | Whether the result is final, from the network: false for pending and unknown |
 | `Balance(ctx, account, asset)` | For pre-checks only; **never** a settlement proof |
@@ -42,7 +42,7 @@ What a chain reports is evidence, not a verdict: `Get` returns the facts so the 
 
 ### Conformance suite
 
-`chain/conformance.Run` is the suite every implementation must pass: the mock now, `adapters/stellar` against recorded fixtures and then the opt-in testnet run later. It exercises the contract above (description, balances, invalid and unsupported requests, a failed simulation, the shape of a prepared transaction, rejection of an unsigned or garbled submission, a full payment reported back with its facts, one transaction when submitted twice, unknown hashes, cancelled contexts). An implementation supplies a `Harness`: its client, a way to make a funded account, a test signer and a way to wait for ledgers to close.
+`chain/conformance.Run` is the suite every implementation must pass: the mock now, `adapters/stellar` against recorded fixtures and then the opt-in testnet run later. It exercises the contract above (description, balances, invalid and unsupported requests, a failed simulation, the shape of a prepared transaction, rejection of an unsigned or garbled submission, a full payment reported back with its facts, one transaction when submitted twice, unknown hashes, cancelled contexts). An implementation supplies a `Harness`: its client, a way to make a funded account, a well-formed address that has never existed, a test signer and a way to wait for ledgers to close.
 
 ## Stellar specifics that shape the design
 
