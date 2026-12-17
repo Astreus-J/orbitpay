@@ -19,6 +19,10 @@ const (
 	ProtocolX402 ProtocolKind = "x402"
 )
 
+// timePrecision is the precision of every instant of an intent: the microsecond of the
+// database, so what was stored reads back equal.
+const timePrecision = time.Microsecond
+
 const (
 	// maxProtocolReference bounds the opaque protocol reference.
 	maxProtocolReference = 256
@@ -80,6 +84,7 @@ type Intent struct {
 	route     lifecycle.Route
 	state     lifecycle.State
 	createdAt time.Time
+	updatedAt time.Time
 }
 
 // Validate checks the terms against the rules at time now and returns a
@@ -137,7 +142,9 @@ func (t Terms) normalize(now time.Time, r Rules) (Terms, error) {
 	switch {
 	case t.ExpiresAt.IsZero():
 		add("expires_at", fmt.Errorf("%w: required", ErrInvalidExpiry))
-	case !t.ExpiresAt.After(now):
+	// Compared at the precision the intent is stored with: an expiry that is later than now
+	// only by less than a microsecond would read back as equal to the creation time.
+	case !t.ExpiresAt.Truncate(timePrecision).After(now.Truncate(timePrecision)):
 		add("expires_at", fmt.Errorf("%w: must be in the future", ErrInvalidExpiry))
 	case t.ExpiresAt.After(now.Add(r.MaxExpiry)):
 		add("expires_at", fmt.Errorf("%w: more than %s ahead", ErrInvalidExpiry, r.MaxExpiry))
@@ -240,8 +247,9 @@ func newValidated(id kernel.ID, t Terms, now time.Time) (Intent, error) {
 	if t.Amount.Asset().Network() != t.Destination.Network() {
 		route = lifecycle.CrossChain
 	}
-	t.ExpiresAt = t.ExpiresAt.UTC()
-	return Intent{id: id, terms: t, route: route, state: lifecycle.Requested, createdAt: now.UTC()}, nil
+	t.ExpiresAt = t.ExpiresAt.UTC().Truncate(timePrecision)
+	created := now.UTC().Truncate(timePrecision)
+	return Intent{id: id, terms: t, route: route, state: lifecycle.Requested, createdAt: created, updatedAt: created}, nil
 }
 
 // IsZero reports whether i is the zero Intent, which is not a valid intent.
@@ -274,11 +282,35 @@ func (i Intent) Route() lifecycle.Route { return i.route }
 // State returns the lifecycle state. A new intent is REQUESTED.
 func (i Intent) State() lifecycle.State { return i.state }
 
+// UpdatedAt returns the time of the last state change in UTC; the creation time for a new intent.
+func (i Intent) UpdatedAt() time.Time { return i.updatedAt }
+
 // CreatedAt returns the creation time in UTC.
 func (i Intent) CreatedAt() time.Time { return i.createdAt }
 
 // ExpiresAt returns the expiry in UTC.
 func (i Intent) ExpiresAt() time.Time { return i.terms.ExpiresAt }
+
+// Transition returns the intent moved to state to at time now, or an error that matches
+// lifecycle.ErrIllegalTransition if the lifecycle table of its route does not allow the move.
+// It does not change i, and it touches no store: persisting the move is the store's
+// compare-and-set (IntentStore.Transition). The update time never goes back, even if now does.
+func (i Intent) Transition(to lifecycle.State, now time.Time) (Intent, error) {
+	if i.IsZero() {
+		return Intent{}, errors.New("paymentengine: transition of the zero intent")
+	}
+	if _, err := lifecycle.Transition(i.route, i.state, to); err != nil {
+		return Intent{}, err
+	}
+	at := now.UTC().Truncate(timePrecision)
+	if at.Before(i.updatedAt) {
+		at = i.updatedAt
+	}
+	next := i
+	next.state = to
+	next.updatedAt = at
+	return next, nil
+}
 
 // IsExpiredAt reports whether the intent can no longer be paid at time now.
 func (i Intent) IsExpiredAt(now time.Time) bool { return !now.Before(i.terms.ExpiresAt) }

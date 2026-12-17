@@ -111,6 +111,11 @@ jobs:
       # API role (db/tests/schema.sql). Migrates its own scratch database.
       - name: Test the schema
         run: scripts/migrate/schematest.sh
+      # The PostgreSQL IntentStore (adapters/postgres) against the real migrations: state
+      # compare-and-set, concurrent moves, and a forced failure between the two writes. Each
+      # test creates and drops its own scratch database. -race matters: the tests are concurrent.
+      - name: Test the PostgreSQL intent store
+        run: go test -race -count=1 -tags integration ./adapters/postgres/...
       # Proves the pipeline itself: good migrations apply, a broken one fails, bad names are
       # refused, two runners apply once, the password stays off command lines.
       - name: Self-test the migration pipeline

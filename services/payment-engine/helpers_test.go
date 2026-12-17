@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Astreus-J/orbitpay/services/kernel"
+	"github.com/Astreus-J/orbitpay/services/payment-engine/lifecycle"
 )
 
 // Fake address formats: these are test doubles, not the real Stellar or EVM rules (those
@@ -147,6 +148,41 @@ func (s *memStore) Create(_ context.Context, i Intent) error {
 	s.intents[i.ID()] = i
 	return nil
 }
+
+func (s *memStore) Get(_ context.Context, id kernel.ID) (Intent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, ok := s.intents[id]
+	if !ok {
+		return Intent{}, ErrIntentNotFound
+	}
+	return i, nil
+}
+
+// Transition is a compare-and-set on the stored state, like a database's. It stamps moves
+// with the fixed time memNow.
+func (s *memStore) Transition(_ context.Context, prev Intent, to lifecycle.State, by Actor, reason string) (Intent, error) {
+	next, err := prev.Transition(to, memNow)
+	if err != nil {
+		return Intent{}, err
+	}
+	if _, err := TransitionEvent(prev, next, by, reason); err != nil {
+		return Intent{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.intents[prev.ID()]
+	if !ok {
+		return Intent{}, ErrIntentNotFound
+	}
+	if cur.State() != prev.State() {
+		return Intent{}, ErrStateConflict
+	}
+	s.intents[next.ID()] = next
+	return next, nil
+}
+
+var memNow = time.Date(2026, 12, 17, 13, 0, 0, 0, time.UTC)
 
 // failingIDs is an IDGenerator that always fails.
 type failingIDs struct{ err error }

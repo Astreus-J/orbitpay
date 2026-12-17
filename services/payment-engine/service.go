@@ -6,13 +6,27 @@ import (
 	"fmt"
 
 	"github.com/Astreus-J/orbitpay/services/kernel"
+	"github.com/Astreus-J/orbitpay/services/payment-engine/lifecycle"
 )
 
 // IntentStore persists intents. The engine declares it; a database adapter implements it.
 // Implementations must be safe for concurrent use.
+//
+// A store writes an audit event (CreationEvent, TransitionEvent) in the same transaction as
+// every change it makes: the change and its event commit together or not at all.
 type IntentStore interface {
-	// Create stores a new intent. It returns ErrIntentExists if the id is taken.
+	// Create stores a new intent and its creation event. It returns ErrIntentExists if the
+	// id is taken.
 	Create(ctx context.Context, intent Intent) error
+	// Get returns the intent with the id, or ErrIntentNotFound.
+	Get(ctx context.Context, id kernel.ID) (Intent, error)
+	// Transition moves prev to state to, by actor by, and returns the stored result. It is
+	// the only way a stored state changes, and it is a compare-and-set: it checks the move
+	// against the lifecycle table (an error matching lifecycle.ErrIllegalTransition, before
+	// the store is touched), then changes the state only if the stored state is still
+	// prev.State() (otherwise ErrStateConflict, nothing written). Of several concurrent
+	// moves from the same state exactly one wins. reason is empty or a short code.
+	Transition(ctx context.Context, prev Intent, to lifecycle.State, by Actor, reason string) (Intent, error)
 }
 
 // Service is the payment engine's use-case layer. It depends only on ports and the

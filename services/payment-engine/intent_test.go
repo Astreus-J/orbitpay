@@ -161,6 +161,7 @@ func TestValidationErrors(t *testing.T) {
 		{"missing expiry", func(t *Terms) { t.ExpiresAt = time.Time{} }, ErrInvalidExpiry, "expires_at"},
 		{"expiry now", func(t *Terms) { t.ExpiresAt = f.clock.Now() }, ErrInvalidExpiry, "expires_at"},
 		{"expiry in the past", func(t *Terms) { t.ExpiresAt = f.clock.Now().Add(-time.Hour) }, ErrInvalidExpiry, "expires_at"},
+		{"expiry less than a microsecond ahead", func(t *Terms) { t.ExpiresAt = f.clock.Now().Add(300 * time.Nanosecond) }, ErrInvalidExpiry, "expires_at"},
 		{"expiry beyond the maximum", func(t *Terms) { t.ExpiresAt = f.clock.Now().Add(24*time.Hour + time.Nanosecond) }, ErrInvalidExpiry, "expires_at"},
 		{"x402 without a reference", func(t *Terms) { t.Protocol = ProtocolContext{Kind: ProtocolX402} }, ErrInvalidProtocolContext, "protocol"},
 		{"unknown protocol", func(t *Terms) { t.Protocol.Kind = "carrier-pigeon" }, ErrInvalidProtocolContext, "protocol"},
@@ -262,7 +263,11 @@ func TestExpiryBoundaries(t *testing.T) {
 		at   time.Duration
 		ok   bool
 	}{
-		{"one nanosecond ahead", time.Nanosecond, true},
+		// The boundary is the stored precision: less than a microsecond ahead would be stored
+		// equal to the creation time.
+		{"one nanosecond ahead", time.Nanosecond, false},
+		{"just under a microsecond ahead", time.Microsecond - time.Nanosecond, false},
+		{"one microsecond ahead", time.Microsecond, true},
 		{"exactly the maximum", 24 * time.Hour, true},
 	} {
 		terms := f.terms()
