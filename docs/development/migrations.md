@@ -12,7 +12,7 @@ With the compose stack running ([local-setup.md](local-setup.md)) and `.env` fil
 scripts/migrate.sh up
 ```
 
-It reads `ORBITPAY_DB_PASSWORD` (and the optional `ORBITPAY_DB_HOST`, `_PORT`, `_USER`, `_NAME`, `_SSLMODE`) from the environment or from `./.env`. Other commands: `scripts/migrate.sh version` and `scripts/migrate.sh force N`. `scripts/migrate.sh help` prints the full list. Needs Go (the tool is run with `go run` at a pinned version) and nothing else; no `make`.
+It reads `ORBITPAY_DB_PASSWORD` (and the optional `ORBITPAY_DB_HOST`, `_PORT`, `_USER`, `_NAME`, `_SSLMODE`) from the environment; whatever is not set there is read from `.env` at the repository root (plain `KEY=value` lines, read as data, no inline comments; the environment always wins). It can be run from any directory: the defaults are relative to the repository root, and a relative `ORBITPAY_MIGRATIONS_DIR` is relative to where you run it. Other commands: `scripts/migrate.sh version` and `scripts/migrate.sh force N`. `scripts/migrate.sh help` prints the full list. Needs Go (the tool is run with `go run` at a pinned version) and nothing else; no `make`.
 
 ## Add a migration
 
@@ -33,7 +33,7 @@ The failed file ran in one transaction, so nothing from it is left behind (the s
 
 1. Fix the cause: the SQL in the failed file, or the data it tripped on. The failed file never completed anywhere, so correcting it is the one case where editing a migration is right.
 2. Confirm with `psql` that the tables the file creates are absent.
-3. Mark the previous version: `scripts/migrate.sh force 2` (for a failure at version 3).
+3. Mark the previous version: `scripts/migrate.sh force 2` (for a failure at version 3). If the failed file was **number 1**, there is no previous version: run `scripts/migrate.sh force -1`, which clears the version. `force 0` is refused: it stores a version that no file matches, and every later `up` fails with "no migration found for version 0".
 4. Run `scripts/migrate.sh up` again.
 
 If the file had already been applied in another environment (the same number succeeded elsewhere), do not edit it. Treat that as an incident: after step 3, add a new corrective migration instead.

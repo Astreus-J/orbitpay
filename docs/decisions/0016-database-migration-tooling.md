@@ -51,9 +51,9 @@ Conventions for the files are in [`db/migrations/README.md`](../../db/migrations
 
 ## Consequences
 
-- **The dirty state is a manual step.** After a failed migration, `golang-migrate` refuses to run until the version is set with `scripts/migrate.sh force N`. Because a migration file runs in one transaction, a failed one left nothing behind (measured), so `N` is the previous version. The runbook is in [migrations.md](../development/migrations.md).
+- **The dirty state is a manual step.** After a failed migration, `golang-migrate` refuses to run until the version is set with `scripts/migrate.sh force N`. Because a migration file runs in one transaction, a failed one left nothing behind (measured), so `N` is the previous version, or `-1` (no version) when the first migration failed: `force 0` is a trap, because it stores a version that no file matches and every later run fails (found in review, measured, and now refused by the wrapper). The runbook is in [migrations.md](../development/migrations.md).
 - **Statements that cannot run in a transaction** (`CREATE INDEX CONCURRENTLY`) are not allowed in a migration without a further ADR.
 - **The version is pinned in `scripts/migrate.sh` and in nothing Dependabot watches.** Bumping it is a manual change; the self-test is what to run when it moves. A follow-up could add a scheduled check.
 - `go run` compiles the tool on first use (about 2 seconds with a warm cache, more on a cold one).
 - The `migrations` job is new and is **not yet a required status check**. Making it required means changing both rulesets; that is a separate decision.
-- **Not verified:** a TLS connection (`verify-full`) was never exercised, only loopback without TLS; `force` was not run; more than two concurrent runners were not tried; nothing ran on Windows; the CI job itself runs for the first time in the pull request that introduces it.
+- **Not verified:** a TLS connection (`verify-full`) was never exercised, only loopback without TLS; `force N-1` and `force -1` are exercised by the self-test only on a loopback connection; more than two concurrent runners were not tried; nothing ran on Windows.

@@ -12,7 +12,8 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Job names are the required status checks in docs/development/github-setup.md.
+# Job names are the required status checks in docs/development/github-setup.md, except `migrations`
+# (not required yet; making it so means editing both rulesets).
 # Third-party actions are pinned to a commit SHA; Dependabot keeps them current.
 jobs:
   go:

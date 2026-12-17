@@ -1,6 +1,6 @@
 # CI/CD strategy
 
-Status: CI is **configured** in `.github/workflows/`. The five jobs of `ci.yml` passed on GitHub for the initial commit on `main`; the PR-validation jobs only run on pull requests and are verified through the pull request that introduced them (see [github-setup.md](github-setup.md)).
+Status: CI is **configured** in `.github/workflows/`. The five required jobs of `ci.yml` passed on GitHub for the initial commit on `main` (`migrations` was added later and is not required yet); the PR-validation jobs only run on pull requests and are verified through the pull request that introduced them (see [github-setup.md](github-setup.md)).
 
 ## Principles
 
