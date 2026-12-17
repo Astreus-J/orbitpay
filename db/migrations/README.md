@@ -9,7 +9,7 @@ PostgreSQL schema changes live here, one file per change, applied explicitly wit
 - **Immutable:** a migration that has been merged is never edited, renamed or deleted. Fix a mistake with a new migration.
 - **Atomic:** one file runs in one transaction. Do not put statements in a migration that cannot run inside a transaction (such as `CREATE INDEX CONCURRENTLY`) without an ADR that says how a failure is repaired.
 - **Grants:** nothing is granted by default. A migration that creates a table grants the API role (`orbitpay_api`) exactly what it needs, by column where it can (`GRANT UPDATE (state, updated_at)`), and adds a case to [`db/tests/schema.sql`](../tests/schema.sql) for every constraint and every privilege it relies on.
-- **Module-prefixed tables:** a table is named after the module that owns it (`core_payment_intents`, not `payment_intents`).
+- **Module-prefixed tables:** a table is named after the module that owns it (`core_payment_intents`, not `payment_intents`; `access_credentials` for the access module). `scripts/migrate/schematest.sh` requires every constraint of a `core_` or `access_` table to be named in `db/tests/schema.sql`.
 - **No key material, no real data:** a column never holds a private key, seed or secret, and a migration never seeds production data.
 - Two branches that add the same number conflict on purpose: the one that merges second renumbers its file.
 

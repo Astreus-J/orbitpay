@@ -14,7 +14,7 @@ services/<module>/internal/...    implementation, invisible to other modules (co
 adapters/<name>/                  implements ports defined by services
 ```
 
-`<module>` is one of `payment-engine`, `policy-engine`, `interoperability`, `settlement`.
+`<module>` is one of `payment-engine`, `policy-engine`, `interoperability`, `settlement`, `access` ([ADR-0018](../decisions/0018-api-credentials.md): API credentials and their scopes).
 
 ## Dependency rules
 
@@ -41,6 +41,8 @@ apps  ──▶  services  ◀──  adapters
 | `ProtocolAdapter` (parse demand, build credential, parse settlement) | payment-engine | `adapters/x402`, `adapters/mpp` |
 | `BridgeAdapter` (quote, initiate, track, normalize status) | interoperability | `adapters/cctp`, `adapters/layerzero` |
 | `IntentStore` | payment-engine | `adapters/postgres` ([ADR-0017](../decisions/0017-postgresql-driver-and-store-placement.md)) |
+| `access.Reader` (find a credential by id) | access | `adapters/postgres`, used by `apps/api` over a role that can only read |
+| `access.Writer` (create and revoke a credential) | access | `adapters/postgres`, used by `apps/credctl` over the owner role |
 | `PolicyStore`, `EvidenceStore`, `AuditLog` | their module | PostgreSQL implementation in `adapters/postgres`, same rule (not built yet) |
 | `Clock`, `IDGenerator` | kernel | production and test implementations |
 
@@ -48,7 +50,7 @@ Interface definitions are illustrative until the issue that creates them lands; 
 
 ## Data ownership
 
-Each module owns its tables and does not read another module's tables. The prefix is `core_` for the payment-engine (intents, idempotency keys, audit events: schema v1) and, by the same rule, one prefix per module for the others (`policy_`, `interop_`, `settlement_`). The PostgreSQL code that reads and writes a module's tables lives in `adapters/postgres` and implements that module's port; no other module's code touches those tables. Cross-module data goes through ports. This keeps a future extraction into a service possible without making it a goal ([ADR-0001](../decisions/0001-modular-monolith.md)).
+Each module owns its tables and does not read another module's tables. The prefix is `core_` for the payment-engine (intents, idempotency keys, audit events: schema v1) and, by the same rule, one prefix per module for the others (`access_` for credentials, `policy_`, `interop_`, `settlement_`). The PostgreSQL code that reads and writes a module's tables lives in `adapters/postgres` and implements that module's port; no other module's code touches those tables. Cross-module data goes through ports. This keeps a future extraction into a service possible without making it a goal ([ADR-0001](../decisions/0001-modular-monolith.md)).
 
 ## Changing a boundary
 

@@ -56,19 +56,17 @@ func pool(t testing.TB, ctx context.Context, user, password, database string, ma
 	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
 		sslmode = env("ORBITPAY_DB_SSLMODE", "verify-full")
 	}
-	cfg, err := pgxpool.ParseConfig("sslmode=" + env("ORBITPAY_DB_SSLMODE", sslmode))
-	if err != nil {
-		t.Fatal(err)
-	}
 	port, err := strconv.ParseUint(env("ORBITPAY_DB_PORT", "5432"), 10, 16)
 	if err != nil {
 		t.Fatalf("ORBITPAY_DB_PORT: %v", err)
 	}
-	cfg.ConnConfig.Host = host
-	cfg.ConnConfig.Port = uint16(port)
-	cfg.ConnConfig.User = user
+	// The host goes into the parsed string: the driver builds its TLS settings at parse time, and
+	// setting the host afterwards would leave a remote connection without TLS.
+	cfg, err := pgxpool.ParseConfig(fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s", host, port, user, database, env("ORBITPAY_DB_SSLMODE", sslmode)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg.ConnConfig.Password = password
-	cfg.ConnConfig.Database = database
 	cfg.MaxConns = maxConns
 	p, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

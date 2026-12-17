@@ -96,6 +96,12 @@ func isUnique(err error, constraint string) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
 }
 
+// isCheck reports whether err is a violation of the named CHECK constraint.
+func isCheck(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.ConstraintName == constraint
+}
+
 // FindByKey returns the intent the agent created with the key, as it is now, with the digest of
 // the request that created it, or paymentengine.ErrIdempotencyKeyNotFound.
 func (s *Store) FindByKey(ctx context.Context, agent kernel.ID, key paymentengine.IdempotencyKey) (paymentengine.KeyedIntent, error) {
