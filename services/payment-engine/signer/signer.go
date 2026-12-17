@@ -43,8 +43,11 @@ type Request struct {
 	// Account is the account whose signature is wanted.
 	Account chain.Account
 	// Payload is exactly the bytes to sign. What they are is the network adapter's business (for
-	// Stellar, the transaction's signature payload); the Signer signs them as given and signs
-	// nothing it has not been shown.
+	// Stellar, a signature is ed25519 over the 32-byte hash of the transaction, which is what
+	// Prepared.Hash spells in hex; which of the two the engine hands a Signer, the hash or the
+	// envelope it can recompute the hash from and read the network out of, is settled with the
+	// Stellar signing flow, E03-07); the Signer signs them as given and signs nothing it has not
+	// been shown.
 	Payload []byte
 	// Intent is the payment intent being paid, so a Signer or a wallet can show it and an audit can
 	// tie the signature to it. It may be zero for a signature that belongs to no intent.

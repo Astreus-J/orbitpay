@@ -32,7 +32,7 @@ Not yet verified by execution: a payment through OrbitPay's chosen client on tes
 
 ## Consequences
 
-- `simulateTransaction` rejects classic operations. A classic payment cannot be simulated; a Soroban call (including a transfer through the native asset's or USDC's contract) can, and returns the resource fee and authorization entries. Which form E03-03 uses for XLM is decided there, with this evidence.
+- `simulateTransaction` rejects classic operations. A classic payment cannot be simulated; a Soroban call (including a transfer through the native asset's or USDC's contract) can, and returns the resource fee and authorization entries. E03-03 sends XLM through the native asset's contract (`transfer` on the native Stellar Asset Contract), the same call as for USDC, so that one path is simulated, checked and signed for both; the cost is that a payment carries no memo.
 - Re-submitting an already confirmed transaction answers `TRY_AGAIN_LATER`, and an unknown or expired hash answers `NOT_FOUND` without an error: `ChainClient` implementations look the hash up before treating a submit answer as final.
 - One chain client port keeps other networks possible.
 - Public testnet RPC reliability affects demos; retries and recorded evidence mitigate it.

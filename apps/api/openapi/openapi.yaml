@@ -12,8 +12,8 @@ info:
 
     The payment-intent endpoints are served only by a deployment that has its database and
     credential key configured (`docs/development/environment-configuration.md`); without them
-    those paths answer `404`. No asset is enabled yet, so creating an intent answers `422` with
-    `unsupported_asset` until the Stellar adapter registers the testnet assets (E03-03).
+    those paths answer `404`. Only the Stellar testnet's assets (lumens and USDC) are enabled.
+    Creating an intent records it; nothing prepares or submits the payment yet.
 
     Authentication: `Authorization: Bearer <credential>` and nothing else. A credential in a URL
     is refused with `400` before routing (ADR-0018).
