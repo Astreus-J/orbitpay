@@ -25,6 +25,16 @@ linters:
               desc: services must not depend on apps (apps wire services, not the reverse)
             - pkg: github.com/Astreus-J/orbitpay/adapters
               desc: services depend on ports they define, never on concrete adapters
+        # The test signer holds a key generated at run time; no production code may import it
+        # (E03-04). _test.go files and the package itself may. A test over every source file
+        # (services/payment-engine/signer/boundary_test.go) enforces the same rule.
+        no-test-signer-in-production:
+          files:
+            - "!$test"
+            - "!**/services/payment-engine/signer/signertest/**"
+          deny:
+            - pkg: github.com/Astreus-J/orbitpay/services/payment-engine/signer/signertest
+              desc: the test signer is for _test.go files only; production code asks a Signer it is given
         adapters-do-not-reach-up:
           files:
             - "**/adapters/**"
