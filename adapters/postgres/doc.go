@@ -7,5 +7,6 @@
 // were wrong. The caller owns the connection pool: its configuration, credentials and TLS
 // belong to the composition root, never to this package.
 //
-// Every change commits together with its audit event, in one transaction.
+// Every change commits together with its audit event, in one transaction. An intent is created
+// only together with the idempotency key of its request (CreateWithKey): there is no unkeyed way.
 package postgres

@@ -25,7 +25,7 @@ func TestCreateIntentStoresARequestedIntent(t *testing.T) {
 	store := newMemStore()
 	s := newService(t, f, store, &kernel.SequentialIDs{})
 
-	got, err := s.CreateIntent(context.Background(), f.terms())
+	got, _, err := s.CreateIntent(context.Background(), newKey(), f.terms())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,8 +45,8 @@ func TestCreateIntentStoresARequestedIntent(t *testing.T) {
 
 func TestCreateIntentIsDeterministicWithFakes(t *testing.T) {
 	f1, f2 := newFixture(t), newFixture(t)
-	a, err1 := newService(t, f1, newMemStore(), &kernel.SequentialIDs{}).CreateIntent(context.Background(), f1.terms())
-	b, err2 := newService(t, f2, newMemStore(), &kernel.SequentialIDs{}).CreateIntent(context.Background(), f2.terms())
+	a, _, err1 := newService(t, f1, newMemStore(), &kernel.SequentialIDs{}).CreateIntent(context.Background(), newKey(), f1.terms())
+	b, _, err2 := newService(t, f2, newMemStore(), &kernel.SequentialIDs{}).CreateIntent(context.Background(), newKey(), f2.terms())
 	if err1 != nil || err2 != nil || a != b {
 		t.Errorf("same inputs and fakes gave different intents: %v / %v, %v / %v", a, b, err1, err2)
 	}
@@ -56,11 +56,11 @@ func TestCreateIntentUsesTheClockForExpiryChecks(t *testing.T) {
 	f := newFixture(t)
 	s := newService(t, f, newMemStore(), &kernel.SequentialIDs{})
 	terms := f.terms()
-	if _, err := s.CreateIntent(context.Background(), terms); err != nil {
+	if _, _, err := s.CreateIntent(context.Background(), newKey(), terms); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.Advance(2 * time.Hour) // the same terms are now expired
-	if _, err := s.CreateIntent(context.Background(), terms); !errors.Is(err, ErrInvalidExpiry) {
+	if _, _, err := s.CreateIntent(context.Background(), newKey(), terms); !errors.Is(err, ErrInvalidExpiry) {
 		t.Errorf("after the expiry: err = %v; want ErrInvalidExpiry", err)
 	}
 }
@@ -73,7 +73,7 @@ func TestInvalidTermsTouchNeitherTheStoreNorTheIDSource(t *testing.T) {
 	terms := f.terms()
 	terms.Amount = f.money(f.usdc, "0")
 
-	_, err := s.CreateIntent(context.Background(), terms)
+	_, _, err := s.CreateIntent(context.Background(), newKey(), terms)
 	var ve *ValidationError
 	if !errors.As(err, &ve) || !errors.Is(err, ErrInvalidAmount) {
 		t.Fatalf("err = %v; want a *ValidationError with ErrInvalidAmount", err)
@@ -82,7 +82,7 @@ func TestInvalidTermsTouchNeitherTheStoreNorTheIDSource(t *testing.T) {
 		t.Errorf("the store was called %d times for invalid terms", store.calls)
 	}
 	// No id was consumed: the next valid intent gets the first id of the sequence.
-	got, err := s.CreateIntent(context.Background(), f.terms())
+	got, _, err := s.CreateIntent(context.Background(), newKey(), f.terms())
 	first, _ := (&kernel.SequentialIDs{}).NewID(kernel.PrefixPaymentIntent)
 	if err != nil || got.ID() != first {
 		t.Errorf("first valid intent id = %v, %v; want %v", got.ID(), err, first)
@@ -95,13 +95,13 @@ func TestDependencyFailuresAreNotValidationErrors(t *testing.T) {
 
 	store := newMemStore()
 	store.fail = boom
-	_, err := newService(t, f, store, &kernel.SequentialIDs{}).CreateIntent(context.Background(), f.terms())
+	_, _, err := newService(t, f, store, &kernel.SequentialIDs{}).CreateIntent(context.Background(), newKey(), f.terms())
 	var ve *ValidationError
 	if !errors.Is(err, boom) || errors.As(err, &ve) {
 		t.Errorf("store failure: err = %v; want boom, not a validation error", err)
 	}
 
-	_, err = newService(t, f, newMemStore(), failingIDs{err: boom}).CreateIntent(context.Background(), f.terms())
+	_, _, err = newService(t, f, newMemStore(), failingIDs{err: boom}).CreateIntent(context.Background(), newKey(), f.terms())
 	if !errors.Is(err, boom) || errors.As(err, &ve) {
 		t.Errorf("id failure: err = %v; want boom, not a validation error", err)
 	}
@@ -111,10 +111,10 @@ func TestStoreReportsAnExistingIntent(t *testing.T) {
 	f := newFixture(t)
 	store := newMemStore()
 	// Two services with their own sequences produce the same first id: the second collides.
-	if _, err := newService(t, f, store, &kernel.SequentialIDs{}).CreateIntent(context.Background(), f.terms()); err != nil {
+	if _, _, err := newService(t, f, store, &kernel.SequentialIDs{}).CreateIntent(context.Background(), newKey(), f.terms()); err != nil {
 		t.Fatal(err)
 	}
-	_, err := newService(t, f, store, &kernel.SequentialIDs{}).CreateIntent(context.Background(), f.terms())
+	_, _, err := newService(t, f, store, &kernel.SequentialIDs{}).CreateIntent(context.Background(), newKey(), f.terms())
 	if !errors.Is(err, ErrIntentExists) {
 		t.Errorf("err = %v; want ErrIntentExists", err)
 	}
@@ -128,7 +128,7 @@ func TestCreateIntentHonoursACancelledContext(t *testing.T) {
 	store := newMemStore()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := newService(t, f, store, &kernel.SequentialIDs{}).CreateIntent(ctx, f.terms()); !errors.Is(err, context.Canceled) {
+	if _, _, err := newService(t, f, store, &kernel.SequentialIDs{}).CreateIntent(ctx, newKey(), f.terms()); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v; want context.Canceled", err)
 	}
 	if store.calls != 0 {
@@ -146,7 +146,7 @@ func TestCreateIntentIsSafeForConcurrentUse(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := s.CreateIntent(context.Background(), f.terms())
+			_, _, err := s.CreateIntent(context.Background(), newKey(), f.terms())
 			errs <- err
 		}()
 	}

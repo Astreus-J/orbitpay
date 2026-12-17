@@ -3,8 +3,10 @@ package paymentengine
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,17 +127,42 @@ func (f *fixture) crossTerms() Terms {
 	return t
 }
 
-// memStore is an in-memory IntentStore with error injection.
+// newKey returns a fresh idempotency key, so tests that are not about idempotency never replay.
+func newKey() IdempotencyKey {
+	k, err := ParseIdempotencyKey("test-key-" + strconv.FormatInt(keyCounter.Add(1), 10))
+	if err != nil {
+		panic(err)
+	}
+	return k
+}
+
+var keyCounter atomic.Int64
+
+type keyID struct {
+	agent kernel.ID
+	key   string
+}
+
+type storedKey struct {
+	intent kernel.ID
+	digest RequestDigest
+}
+
+// memStore is an in-memory IntentStore with error injection. Like the real one it is atomic:
+// a failed call changes nothing.
 type memStore struct {
 	mu      sync.Mutex
 	intents map[kernel.ID]Intent
+	keys    map[keyID]storedKey
 	fail    error
 	calls   int
 }
 
-func newMemStore() *memStore { return &memStore{intents: map[kernel.ID]Intent{}} }
+func newMemStore() *memStore {
+	return &memStore{intents: map[kernel.ID]Intent{}, keys: map[keyID]storedKey{}}
+}
 
-func (s *memStore) Create(_ context.Context, i Intent) error {
+func (s *memStore) CreateWithKey(_ context.Context, key IdempotencyKey, digest RequestDigest, i Intent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
@@ -145,8 +172,23 @@ func (s *memStore) Create(_ context.Context, i Intent) error {
 	if _, ok := s.intents[i.ID()]; ok {
 		return ErrIntentExists
 	}
+	k := keyID{i.AgentID(), key.String()}
+	if _, ok := s.keys[k]; ok {
+		return ErrIdempotencyKeyTaken
+	}
 	s.intents[i.ID()] = i
+	s.keys[k] = storedKey{i.ID(), digest}
 	return nil
+}
+
+func (s *memStore) FindByKey(_ context.Context, agent kernel.ID, key IdempotencyKey) (KeyedIntent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k, ok := s.keys[keyID{agent, key.String()}]
+	if !ok {
+		return KeyedIntent{}, ErrIdempotencyKeyNotFound
+	}
+	return KeyedIntent{Intent: s.intents[k.intent], Digest: k.digest}, nil
 }
 
 func (s *memStore) Get(_ context.Context, id kernel.ID) (Intent, error) {

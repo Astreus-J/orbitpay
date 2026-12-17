@@ -23,6 +23,7 @@ import (
 var evmTestnet = kernel.Network("eip155:11155111")
 
 type env0 struct {
+	t      *testing.T
 	db     *testDB
 	store  *Store
 	clock  *kernel.FakeClock
@@ -43,6 +44,7 @@ func newEnv(t *testing.T) *env0 {
 		return a
 	}
 	e := &env0{
+		t:     t,
 		db:    newTestDB(t),
 		clock: kernel.NewFakeClock(time.Date(2026, 12, 17, 12, 0, 0, 123456789, time.UTC)),
 		usdc:  asset(kernel.StellarTestnet, "USDC", 7),
@@ -102,6 +104,16 @@ func (e *env0) crossTerms() paymentengine.Terms {
 }
 
 // created builds and stores an intent.
+// create stores i under a fresh idempotency key (and an arbitrary digest: the store keeps what
+// the engine computed and does not look at it), so tests that are not about keys never collide.
+func (e *env0) create(i paymentengine.Intent) error {
+	key, err := paymentengine.ParseIdempotencyKey("k-" + randomHex(e.t, 8))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return e.store.CreateWithKey(context.Background(), key, e.terms().Digest(), i)
+}
+
 func (e *env0) created(t *testing.T, terms paymentengine.Terms) paymentengine.Intent {
 	t.Helper()
 	id, err := kernel.RandomIDs{}.NewID(kernel.PrefixPaymentIntent)
@@ -112,8 +124,8 @@ func (e *env0) created(t *testing.T, terms paymentengine.Terms) paymentengine.In
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.Create(context.Background(), i); err != nil {
-		t.Fatalf("Create: %v", err)
+	if err := e.create(i); err != nil {
+		t.Fatalf("CreateWithKey: %v", err)
 	}
 	return i
 }
@@ -232,7 +244,7 @@ func TestCreateWritesTheCreationEvent(t *testing.T) {
 func TestCreateTwiceIsRefusedAndWritesNothing(t *testing.T) {
 	e := newEnv(t)
 	i := e.created(t, e.terms())
-	if err := e.store.Create(context.Background(), i); !errors.Is(err, paymentengine.ErrIntentExists) {
+	if err := e.create(i); !errors.Is(err, paymentengine.ErrIntentExists) {
 		t.Fatalf("second Create: err = %v; want ErrIntentExists", err)
 	}
 	if n := len(e.audit(t, i.ID())); n != 1 {
@@ -512,7 +524,7 @@ func TestFailureOfTheCreationEventLeavesNoIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.Create(context.Background(), i); err == nil || !strings.Contains(err.Error(), "injected failure") {
+	if err := e.create(i); err == nil || !strings.Contains(err.Error(), "injected failure") {
 		t.Fatalf("err = %v; want the injected failure", err)
 	}
 	if _, err := e.store.Get(context.Background(), id); !errors.Is(err, paymentengine.ErrIntentNotFound) {
@@ -582,7 +594,7 @@ func TestConcurrentCreateOfTheSameIntentExactlyOneWins(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			errs[n] = e.store.Create(context.Background(), i)
+			errs[n] = e.create(i)
 		}()
 	}
 	close(start)
@@ -617,10 +629,10 @@ func TestCreateRefusesAnIntentThatIsNotNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.Create(context.Background(), moved); err == nil {
+	if err := e.create(moved); err == nil {
 		t.Error("Create of an AUTHORIZED intent must fail: an intent is created in REQUESTED")
 	}
-	if err := e.store.Create(context.Background(), paymentengine.Intent{}); err == nil {
+	if err := e.create(paymentengine.Intent{}); err == nil {
 		t.Error("Create of the zero intent must fail")
 	}
 	if _, err := e.store.Get(context.Background(), id); !errors.Is(err, paymentengine.ErrIntentNotFound) {

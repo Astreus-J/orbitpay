@@ -34,16 +34,24 @@ func NewStore(pool *pgxpool.Pool, clock kernel.Clock) (*Store, error) {
 	return &Store{pool: pool, clock: clock}, nil
 }
 
-// Constraint names the store maps to the engine's errors (db/migrations/00002).
+// Constraint names the store maps to the engine's errors (db/migrations/00002, 00003).
 const (
 	intentsPrimaryKey = "core_payment_intents_pkey"
 	stateGuard        = "core_payment_intents_guard_state"
+	keysPrimaryKey    = "core_idempotency_keys_pkey"
 )
 
-// Create stores a new intent and its creation event in one transaction.
-func (s *Store) Create(ctx context.Context, i paymentengine.Intent) error {
+// CreateWithKey stores a new intent, its creation event and the idempotency key of the request
+// in one transaction. If the agent already stored the key, nothing is written and the error is
+// paymentengine.ErrIdempotencyKeyTaken; of several concurrent calls with one key exactly one
+// succeeds, because the key's primary key makes the others wait for its commit and then fail,
+// and their intent and event are rolled back with it.
+func (s *Store) CreateWithKey(ctx context.Context, key paymentengine.IdempotencyKey, digest paymentengine.RequestDigest, i paymentengine.Intent) error {
 	if i.IsZero() || i.State() != lifecycle.Requested {
 		return errors.New("postgres: only a new intent in REQUESTED can be created")
+	}
+	if key.IsZero() || digest == "" {
+		return errors.New("postgres: an intent is created with an idempotency key and a request digest")
 	}
 	ev, err := paymentengine.CreationEvent(i)
 	if err != nil {
@@ -63,14 +71,55 @@ func (s *Store) Create(ctx context.Context, i paymentengine.Intent) error {
 			string(i.Destination().Network()), i.Destination().ID(), int16(i.Destination().Decimals()),
 			string(i.Protocol().Kind), i.Protocol().Reference, i.ExpiresAt(), i.CreatedAt(), i.UpdatedAt())
 		if err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == intentsPrimaryKey {
+			if isUnique(err, intentsPrimaryKey) {
 				return paymentengine.ErrIntentExists
 			}
 			return err
 		}
-		return appendEvent(ctx, tx, ev)
+		if err := appendEvent(ctx, tx, ev); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			`INSERT INTO core_idempotency_keys (agent_id, idempotency_key, request_digest, intent_id, created_at)
+			 VALUES ($1, $2, $3, $4, $5)`,
+			i.AgentID().String(), key.String(), string(digest), i.ID().String(), i.CreatedAt())
+		if isUnique(err, keysPrimaryKey) {
+			return paymentengine.ErrIdempotencyKeyTaken
+		}
+		return err
 	})
+}
+
+// isUnique reports whether err is a unique violation of the named constraint.
+func isUnique(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
+}
+
+// FindByKey returns the intent the agent created with the key, as it is now, with the digest of
+// the request that created it, or paymentengine.ErrIdempotencyKeyNotFound.
+func (s *Store) FindByKey(ctx context.Context, agent kernel.ID, key paymentengine.IdempotencyKey) (paymentengine.KeyedIntent, error) {
+	if agent.IsZero() || key.IsZero() {
+		return paymentengine.KeyedIntent{}, paymentengine.ErrIdempotencyKeyNotFound
+	}
+	row := s.pool.QueryRow(ctx, `
+		SELECT i.id, i.agent_id, i.state, i.payer_address, i.payee_address,
+			i.source_network, i.source_asset_id, i.source_decimals, i.amount,
+			i.destination_network, i.destination_asset_id, i.destination_decimals,
+			i.protocol_kind, i.protocol_reference, i.expires_at, i.created_at, i.updated_at,
+			k.request_digest
+		FROM core_idempotency_keys k
+		JOIN core_payment_intents i ON i.id = k.intent_id AND i.agent_id = k.agent_id
+		WHERE k.agent_id = $1 AND k.idempotency_key = $2`, agent.String(), key.String())
+	var digest string
+	i, err := scanIntent(row, &digest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return paymentengine.KeyedIntent{}, paymentengine.ErrIdempotencyKeyNotFound
+	}
+	if err != nil {
+		return paymentengine.KeyedIntent{}, err
+	}
+	return paymentengine.KeyedIntent{Intent: i, Digest: paymentengine.RequestDigest(digest)}, nil
 }
 
 // Get returns the intent with the id, or paymentengine.ErrIntentNotFound.
@@ -200,15 +249,17 @@ const selectIntent = `
 		protocol_kind, protocol_reference, expires_at, created_at, updated_at
 	FROM core_payment_intents`
 
-func scanIntent(row pgx.Row) (paymentengine.Intent, error) {
+// scanIntent reads the intent columns of selectIntent, then any extra destinations after them.
+func scanIntent(row pgx.Row, extra ...any) (paymentengine.Intent, error) {
 	var (
 		id, agent, state, payer, payee, srcNet, srcAsset, dstNet, dstAsset, protoKind, protoRef string
 		srcDec, dstDec                                                                          int16
 		amount                                                                                  int64
 		expires, created, updated                                                               time.Time
 	)
-	if err := row.Scan(&id, &agent, &state, &payer, &payee, &srcNet, &srcAsset, &srcDec, &amount,
-		&dstNet, &dstAsset, &dstDec, &protoKind, &protoRef, &expires, &created, &updated); err != nil {
+	dest := append([]any{&id, &agent, &state, &payer, &payee, &srcNet, &srcAsset, &srcDec, &amount,
+		&dstNet, &dstAsset, &dstDec, &protoKind, &protoRef, &expires, &created, &updated}, extra...)
+	if err := row.Scan(dest...); err != nil {
 		return paymentengine.Intent{}, err
 	}
 	corrupt := func(err error) (paymentengine.Intent, error) {

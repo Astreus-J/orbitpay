@@ -5,7 +5,7 @@
 
 ## Status
 
-Accepted for: REST + OpenAPI 3.1, major version in the path, RFC 9457 problem details, request IDs (all implemented and tested). **Idempotency-Key semantics and pagination are Proposed** until the first payment endpoint implements them.
+Accepted for: REST + OpenAPI 3.1, major version in the path, RFC 9457 problem details, request IDs (all implemented and tested). **Idempotency-Key semantics are implemented in the payment engine for intent creation (E02-05) but not yet exposed over HTTP; pagination is Proposed.** Both wait for the first payment endpoint (E02-07).
 
 ## Context
 
@@ -17,7 +17,7 @@ Clients are both humans writing SDK code and agents parsing responses. They need
 2. Major version in the path (`/v1`); additive changes only within a major version; breaking changes go to a new major with a deprecation window.
 3. Errors are `application/problem+json` (RFC 9457), including routing errors (404, 405). `type` is a stable URN (`urn:orbitpay:problem:<slug>`); `request_id` echoes `X-Request-Id`. Clients branch on `type`.
 4. Every response has `X-Request-Id`; a valid inbound id is propagated, an invalid one replaced.
-5. Mutating payment endpoints take an `Idempotency-Key`; same key with the same body replays the original response; same key with a different body returns `409`. Scoped per agent. *(Proposed.)*
+5. Mutating payment endpoints take an `Idempotency-Key`; same key with the same body replays the original response; same key with a different body returns `409`. Scoped per agent. The conflict is the problem type `urn:orbitpay:problem:idempotency-key-reused`; a missing or invalid key is `400` `urn:orbitpay:problem:idempotency-key-invalid`. *(Engine implemented; HTTP in E02-07.)*
 6. Amounts are integer strings in the smallest unit with asset and decimals; timestamps RFC 3339 UTC.
 7. Cursor pagination with a capped `limit`. *(Proposed.)*
 8. The access log records the path, never the query string or headers.

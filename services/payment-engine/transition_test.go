@@ -121,7 +121,7 @@ func TestMemStoreTransitionIsACompareAndSet(t *testing.T) {
 	f := newFixture(t)
 	store := newMemStore()
 	i := f.newIntent(f.terms())
-	if err := store.Create(context.Background(), i); err != nil {
+	if err := store.CreateWithKey(context.Background(), newKey(), i.terms.Digest(), i); err != nil {
 		t.Fatal(err)
 	}
 	system, _ := SystemActor("test")

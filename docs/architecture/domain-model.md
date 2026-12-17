@@ -1,6 +1,6 @@
 # Core domain model
 
-Status: **Proposed**, except the shared kernel, the `PaymentIntent` creation use case, the PostgreSQL intent store (create, read, state compare-and-set) and the schema of intents, idempotency keys and audit events below, which are implemented. Field lists in the entity table are the intended shape; the tables that exist are listed under [Data](#data-schema-v1-implemented).
+Status: **Proposed**, except the shared kernel, the `PaymentIntent` creation use case, the PostgreSQL intent store (create, read, state compare-and-set, idempotent creation) and the schema of intents, idempotency keys and audit events below, which are implemented. Field lists in the entity table are the intended shape; the tables that exist are listed under [Data](#data-schema-v1-implemented).
 
 ## Entities
 
@@ -56,7 +56,7 @@ AuditEvent  (append-only; every state change and every decision)
 | Start state | `REQUESTED`. The route (`SINGLE_CHAIN` or `CROSS_CHAIN`) is derived: it is cross-chain exactly when the destination asset is on another network. |
 | Validation | Positive amount; source and destination assets enabled in the `Catalog`; a route from source to destination enabled (same network means the same asset, there is no swap; cross-network routes must be listed explicitly); payer on the source network and payee on the destination network; each address is validated and **canonicalised** per network by the `Catalog` (`CanonicalAddress`), and only the canonical form is stored and compared; network and address are capped at 256 bytes before any catalog sees them; payer is not payee (compared in canonical form, so two spellings of one account are one account); expiry present, in the future **at the microsecond the intent is stored with** (an expiry less than a microsecond ahead is refused: it would be stored equal to the creation time) and at most `MaxExpiry` ahead; protocol kind is `direct` (no reference) or `x402` (a reference to the requirement it answers is required); there is no `mpp` kind because that integration has not passed its gate. Violation fields use one scheme: `payer.network`, `payer.address`, `payee.network`, `payee.address`, `amount`, `amount.asset`, `destination`, `expires_at`, `protocol`, `agent_id`. All violations are returned together in a `*ValidationError` whose sentinel errors (`ErrInvalidAmount`, `ErrInvalidAddress`, ...) match with `errors.Is`. |
 | Changing state | `Intent.Transition(to, now)` returns a new intent if `lifecycle.Transition` allows the move (otherwise an error matching `lifecycle.ErrIllegalTransition`) and changes nothing else. The only way a stored state changes is `IntentStore.Transition`, a compare-and-set: see [State changes](#state-changes-and-the-audit-chain). |
-| Ports | `IntentStore` (`Create`, `Get`, `Transition`; errors `ErrIntentExists`, `ErrIntentNotFound`, `ErrStateConflict`), `Catalog`, and the kernel's `Clock` and `IDGenerator`. Implementations of `Catalog` and `IntentStore` must be safe for concurrent use. The module never imports adapters or apps. |
+| Ports | `IntentStore` (`CreateWithKey`, `FindByKey`, `Get`, `Transition`; errors `ErrIntentExists`, `ErrIdempotencyKeyTaken`, `ErrIdempotencyKeyNotFound`, `ErrIntentNotFound`, `ErrStateConflict`), `Catalog`, and the kernel's `Clock` and `IDGenerator`. Implementations of `Catalog` and `IntentStore` must be safe for concurrent use. The module never imports adapters or apps. |
 | Failure kinds | Invalid terms are a `*ValidationError`, returned before an id is generated or the store is called. A failing store or id source is returned wrapped and is never a validation error. |
 | Not here | Real address formats. The Stellar canonicaliser belongs to the Stellar adapter (E03-03) and is injected through the `Catalog`; until then only test doubles exist. An asset is matched on network, id **and decimals**, and error messages show the decimals. |
 
@@ -67,7 +67,7 @@ Four migrations in [`db/migrations/`](../../db/migrations/README.md) create the 
 | Table | What it holds | Enforced by the database |
 |---|---|---|
 | `core_payment_intents` | One row per `PaymentIntent`: `id`, `agent_id`, `state`, `route_kind`, `payer_address`, `payee_address`, the source asset (`source_network`, `source_asset_id`, `source_decimals`) and `amount`, the destination asset, `protocol_kind` and `protocol_reference`, `expires_at`, `created_at`, `updated_at`. | `state` is one of the eight lifecycle states and `route_kind` one of the two routes. `amount` is a positive `bigint` in the asset's smallest unit (the range of `kernel.Money`). Single-chain means the very same asset (network, id and decimals); cross-chain means another network. Payer and payee cannot be the same account. `direct` has no reference, `x402` needs one, and there is no `mpp`. Ids, networks and asset ids have the formats of the kernel. Payer and payee carry no network column: the payer is on the source network and the payee on the destination network, so the two cannot disagree. A trigger guards the state (below). |
-| `core_idempotency_keys` | `(agent_id, idempotency_key)` → `intent_id`, with `request_digest` (SHA-256 hex of the canonical request body). | The primary key is `(agent_id, idempotency_key)`: a second insert with the same key fails whatever its digest, which is what makes parallel creates produce one intent. An intent has at most one key, and the foreign key `(intent_id, agent_id)` makes a key point only at an intent of the same agent. |
+| `core_idempotency_keys` | `(agent_id, idempotency_key)` → `intent_id`, with `request_digest` (SHA-256 hex of the canonical terms of the request, `Terms.Digest`; see [Idempotency](#idempotency-implemented)). | The primary key is `(agent_id, idempotency_key)`: a second insert with the same key fails whatever its digest, which is what makes parallel creates produce one intent. An intent has at most one key, and the foreign key `(intent_id, agent_id)` makes a key point only at an intent of the same agent. |
 | `core_audit_events` | Append-only history of an intent: `seq` (generated), `intent_id`, `event_type`, `actor`, `from_state`, `to_state`, `reason_code`, `prev_hash`, `hash`, `occurred_at`. | Never updated or deleted (below). Hash-chained **per intent**: each event holds the hash of the one before it (64 zeros for the first), and `(intent_id, prev_hash)` is unique, so a chain cannot fork. The database checks the shape of the hashes; computing and verifying them is E10-05. |
 
 ### What the schema leaves out on purpose
@@ -76,13 +76,35 @@ Four migrations in [`db/migrations/`](../../db/migrations/README.md) create the 
 - **No free text in audit events.** An event is a closed set of codes: a dotted `event_type`, an `actor` that is `agent:<id>` or `system:<component>`, states, and a `reason_code`. It cannot be used to smuggle a secret or personal data into a table nobody can edit.
 - **Not yet:** the failure details of a `FAILED` intent (`failure_stage`, `reason`, `funds_at_risk`, [ADR-0009](../decisions/0009-settlement-verification-model.md)), policies and decisions (EPIC-06), evidence and receipts (EPIC-10), agents and credentials (E02-08). Each arrives with its own migration.
 
+### Idempotency (implemented)
+
+`Service.CreateIntent(ctx, key, terms)` returns `(intent, replayed, err)`. The key is the caller's `Idempotency-Key` (`ParseIdempotencyKey`: 1 to 255 printable ASCII characters without spaces, the bound the table enforces) and is **scoped per agent**.
+
+| Request | Result |
+|---|---|
+| New key | The terms are validated, and the intent, its creation event and the key are stored **in one transaction** (`IntentStore.CreateWithKey`). `replayed` is false. |
+| Same agent, same key, same terms | The original intent, **as it is now** (its state may have moved on), `replayed` true. Nothing is written. |
+| Same agent, same key, different terms | `ErrIdempotencyConflict`. Nothing is written; the message does not repeat either request. |
+| Another agent, same key | Another key: its own intent. |
+| Same terms, another key | Another intent: the key, not the body, is the identity of a request. |
+| Invalid terms | A `*ValidationError`, nothing stored, **the key is not used up**: the corrected request may reuse it. |
+
+How it holds:
+
+- **The key is looked up before the terms are validated.** A replay is answered from the stored key, so it still works after the expiry has passed or the catalog changed; a different body under a used key is a conflict even if that body is also invalid.
+- **Parallel creates.** The key's primary key is the arbiter. Two calls that both miss the lookup both insert; the second waits for the first to commit, fails on the key, and rolls back its own intent and event with it. The loser looks the key up again and returns the winner's intent (same terms) or a conflict (other terms). Tested with 50 goroutines against PostgreSQL under `-race`: one intent, one key, one audit event.
+- **Digest.** `Terms.Digest` is the SHA-256 of one `name=<Go-quoted value>` line per field of the terms **as the caller sent them** (before validation and canonicalisation), after a version line; the expiry is in UTC, truncated to the microsecond, trailing zeros of the fraction removed. A vector computed outside the Go code is pinned in the tests. Because it does not use the catalog, two spellings of one address are two requests: reusing a key with the other spelling is a conflict, not a replay.
+- **No unkeyed creation.** The store has no way to create an intent without a key; the old `Create` is gone.
+- **Mapping to HTTP (E02-07).** `ErrIdempotencyConflict` is a `409` with the problem type `urn:orbitpay:problem:idempotency-key-reused`; a missing or invalid key (`ErrInvalidIdempotencyKey`) is a `400` with `urn:orbitpay:problem:idempotency-key-invalid`. `replayed` decides `200` against `201`. The endpoint is not built yet, so neither response exists in the API today.
+- **Retention.** Keys are kept for as long as the intent: nothing deletes or updates one (the API role cannot). A retention policy is a later decision.
+
 ### State changes and the audit chain
 
 `adapters/postgres` implements `IntentStore` ([ADR-0017](../decisions/0017-postgresql-driver-and-store-placement.md)). `Transition(prev, to, actor, reason)`:
 
 1. checks the move against the lifecycle table of the intent's route **before any database access** (an illegal move never leaves the process); the route is the one of the intent the caller holds, so if it differs from the stored one the database's state guard refuses and the store still reports `lifecycle.ErrIllegalTransition`;
 2. in one transaction, runs `UPDATE ... SET state = to WHERE id = ... AND state = prev.state`. The row lock makes concurrent moves queue up; the later ones find the state changed, update zero rows and get `ErrStateConflict` with nothing written. Of N callers that make a move from the same state, exactly one wins;
-3. in the same transaction, appends an `intent.state_changed` event (`Create` appends `intent.created`), chained to the previous event of the intent;
+3. in the same transaction, appends an `intent.state_changed` event (`CreateWithKey` appends `intent.created`), chained to the previous event of the intent;
 4. commits. If the event cannot be written, the state change is rolled back with it. If a commit fails with an unknown outcome (a lost connection), the error says so and the caller reads the intent with `Get` before deciding.
 
 The event hash is `paymentengine.AuditEvent.Hash(prev)`: SHA-256 of the lines `orbitpay.audit.v1`, previous hash, intent id, type, actor, from, to, reason and time (truncated to the microsecond, RFC 3339 in UTC with **trailing zeros of the fraction removed**: `2026-12-17T12:00:00Z`, `2026-12-17T12:00:00.5Z`, `2026-12-17T12:00:00.123456Z`; not a fixed six digits), joined by `\n`, an absent value being an empty line. The first event of an intent has 64 zeros as previous hash. The store computes the hash; E10-05 verifies chains with the same function. An actor is `agent:<id>` or `system:<component>` and a reason is a short code, never free text.
