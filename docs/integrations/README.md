@@ -8,7 +8,7 @@ Initial technical assessment of every external technology OrbitPay depends on or
 
 | Integration | Official support found | Testnet | Gate | Feasibility | MVP relevance |
 |---|---|---|---|---|---|
-| [Stellar](stellar.md) | Yes (SDKs incl. Go RPC client) | Yes | Gate S: execute and read back a testnet payment | **High** | **Core, MVP** |
+| [Stellar](stellar.md) | Yes (SDKs incl. Go RPC client) | Yes | Gate S: execute and read back a testnet payment (**passed**) | **High** | **Core, MVP** |
 | [Soroban](soroban.md) | Yes | Yes | n/a (no custom contract planned) | **High** as a target; custom contract **not justified** | Target only; no contracts in MVP |
 | [x402](x402.md) | Yes: official Stellar `exact` scheme (v2), hosted facilitator with testnet | Yes | Gate X: facilitator `/supported` lists `stellar:testnet` and a payment round trip | **High** for the buyer flow | **MVP** |
 | [MPP](mpp.md) | Yes: official Stellar docs, draft spec, TypeScript SDK | Yes (SDK defaults to testnet) | Gate M: spec stable enough, Go validation feasible from the spec, testnet round trip | **Medium**: TypeScript-only SDK without a license | Post-MVP unless gate passes early |
@@ -21,7 +21,7 @@ A gate is a checklist of observable facts. There are two kinds. **Gated integrat
 
 | Gate | Check | Status on 2026-12-15 |
 |---|---|---|
-| **S — Stellar** | Testnet account funded by the testnet faucet; a payment submitted through `adapters/stellar` is read back by hash and matched to the intent | Not run |
+| **S — Stellar** | Testnet account funded by the testnet faucet; a payment submitted through `adapters/stellar` is read back by hash and matched to the intent | **Passed 2026-12-17** through the SDK directly ([evidence](evidence/gate-s-2026-12-17.md)); the adapter itself arrives with E03-03 |
 | **X — x402** | Public testnet facilitator `/supported` (with a testnet API key) lists `stellar:testnet` + `exact`; a round trip pays a test resource and its transaction is read back from the chain | Documentation verified; not run |
 | **M — MPP** | Spec reviewed as stable enough to implement; challenge/credential validation feasible in Go from the specification (SDK has no license); a charge round trip on testnet against the official demo or a local server | Documentation verified; not run |
 | **C — CCTP** | Stellar and the target EVM chain listed by Circle with testnet (✅ verified); testnet contract addresses read on-chain; recorded testnet burn on Stellar → sandbox attestation → mint on EVM testnet; 7↔6 decimal handling seen on a real transfer; attestation delay/failure behavior observed | Listing verified; rest not run |

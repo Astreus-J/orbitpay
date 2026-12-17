@@ -1,12 +1,12 @@
 # Stellar
 
-Assessment date: 2026-12-15. **Verification level:** documentation and public repositories read; no testnet run.
+Assessment date: 2026-12-15. **Verification level:** documentation and public repositories read on 2026-12-15; **a testnet run on 2026-12-17** ([Gate S evidence](evidence/gate-s-2026-12-17.md)) executed a payment and a Soroban transfer and read both back by hash.
 
 ## Official documentation
 
 - Stellar developer docs: <https://developers.stellar.org/>
 - Agentic payments (x402, MPP): <https://developers.stellar.org/docs/build/agentic-payments/x402/built-on-stellar>
-- Go SDK (includes `rpcclient` for Soroban RPC, `horizonclient`, `stellartoml`): <https://github.com/stellar/go> (Apache-2.0)
+- Go SDK (includes `clients/rpcclient` for Soroban RPC, `txnbuild`, `xdr`): <https://github.com/stellar/go-stellar-sdk> (Apache-2.0, v0.9.0 used). The earlier `github.com/stellar/go` is deprecated and archived.
 - JavaScript SDK: <https://github.com/stellar/js-stellar-sdk> (Apache-2.0)
 
 ## Technical purpose in OrbitPay
@@ -24,7 +24,7 @@ Testnet and mainnet (pubnet). CAIP-2 identifiers used by x402: `stellar:testnet`
 
 ## Dependencies
 
-`github.com/stellar/go` (Go), `@stellar/stellar-sdk` (TypeScript, used by the SDK and by x402/MPP client libraries), a testnet RPC endpoint, the testnet faucet for funding test accounts.
+`github.com/stellar/go-stellar-sdk` (Go), `@stellar/stellar-sdk` (TypeScript, used by the SDK and by x402/MPP client libraries), a testnet RPC endpoint, the testnet faucet for funding test accounts.
 
 ## Limitations and facts that shape the design
 
@@ -33,7 +33,9 @@ Testnet and mainnet (pubnet). CAIP-2 identifiers used by x402: `stellar:testnet`
 - A Soroban transaction holds one `InvokeHostFunction` operation.
 - USDC has 7 decimals on Stellar.
 - Public RPC endpoints have no uptime guarantee; the demo needs retries and recorded evidence.
-- Soroban RPC and Horizon have different roles; which is needed for which read is settled in the spike (not assumed here).
+- Soroban RPC covered every read the spike needed (sequence, balances, contract entries, transactions); Horizon is not adopted. The public RPC keeps about 7 days of ledgers, so older transactions are `NOT_FOUND`.
+- `simulateTransaction` accepts Soroban calls only; a classic payment cannot be simulated.
+- Testnet USDC is a Stellar Asset Contract for `USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`, 7 decimals (read from the ledger on 2026-12-17); an account needs a trustline before the contract answers a balance read.
 
 ## Security considerations
 
@@ -45,12 +47,12 @@ High. Unit tests with a mock `ChainClient`; recorded fixtures; opt-in integratio
 
 ## Implementation feasibility
 
-**High.** Mature SDKs, public testnet, official agentic-payment support. Open point: confirm the Go `rpcclient` covers every call the verifier needs (spike in EPIC-03).
+**High, confirmed on testnet.** The Go `rpcclient` covers every call the payment path needs. Still unexercised: authorization-entry signing for a payer that is not the transaction source (E03-07), a USDC transfer, fee bumps and failure behavior under outage.
 
 ## MVP relevance
 
-**Core.** Gate S is the first thing to pass after the foundation.
+**Core.** Gate S passed on 2026-12-17.
 
 ## Sources
 
-Stellar developer documentation pages above; `stellar/go` repository listing and license read through the GitHub API.
+Stellar developer documentation pages above; `stellar/go` and `stellar/go-stellar-sdk` repository listings and licenses read through the GitHub API; the Go module proxy for the deprecation notice.

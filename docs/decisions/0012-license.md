@@ -13,7 +13,7 @@ OrbitPay is financial infrastructure intended for broad adoption by developers a
 
 | Project | Declared license |
 |---|---|
-| `stellar/go`, `stellar/js-stellar-sdk`, `stellar/rs-soroban-sdk` | Apache-2.0 |
+| `stellar/go-stellar-sdk` (earlier `stellar/go`), `stellar/js-stellar-sdk`, `stellar/rs-soroban-sdk` | Apache-2.0 |
 | `x402-foundation/x402` | Apache-2.0 |
 | `circlefin/evm-cctp-contracts` | Apache-2.0 |
 | `LayerZero-Labs/LayerZero-v2` | not asserted by GitHub (mixed licensing; read each package before reuse) |
