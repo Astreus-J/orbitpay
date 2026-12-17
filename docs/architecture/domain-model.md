@@ -1,6 +1,6 @@
 # Core domain model
 
-Status: **Proposed**. Field lists are the intended shape, not a schema; the schema is created by the issues in EPIC-02.
+Status: **Proposed**, except the shared kernel below, which is implemented. Field lists are the intended shape, not a schema; the schema is created by the issues in EPIC-02.
 
 ## Entities
 
@@ -22,7 +22,7 @@ AuditEvent  (append-only; every state change and every decision)
 |---|---|
 | **Agent** | The caller identity: `agent_id`, owner/organization, scoped API credentials (stored hashed), status. An agent never carries keys. |
 | **Account ref** | A payer or payee: `network` (CAIP-2, for example `stellar:testnet`), `address`, optional label. OrbitPay stores addresses only. |
-| **Money** | `asset` (network + asset id), `amount` as an integer in the asset's smallest unit, `decimals`. Never floating point. Mind per-chain precision: Stellar USDC has 7 decimals, CCTP messages use 6. |
+| **Money** | `asset` (network + asset id + decimals), `amount` as an integer in the asset's smallest unit. Never floating point. Mind per-chain precision: Stellar USDC has 7 decimals, CCTP messages use 6. Implemented in `services/kernel` (see below). |
 | **PaymentIntent** | Root of the lifecycle. `id`, `idempotency_key`, `agent_id`, `payer`, `payee`, `amount`, `source` and `destination` (network, asset), `protocol_context` (direct, x402 requirement, MPP challenge), `state`, `route_kind`, `expires_at`, timestamps. |
 | **Policy / PolicyVersion / Rule** | Immutable versions. A rule has a type (`max_amount`, `period_limit`, `network_allow`, `asset_allow`, `recipient_allow`, `requires_approval`, ...), parameters and an effect. Editing creates a new version. |
 | **PolicyDecision** | Result of evaluating one intent: `decision` (`APPROVE` / `REVIEW` / `BLOCK`), ordered `reasons` (rule id, outcome, explanation), `policy_version`, `input_digest`, `evaluated_at`. Immutable. |
@@ -32,6 +32,19 @@ AuditEvent  (append-only; every state change and every decision)
 | **Evidence** | Observed fact: `kind` (`stellar_tx_result`, `cctp_attestation`, ...), source reference, content digest, `observed_at`, verifier version. Evidence is what lets a state advance. |
 | **Receipt** | Final record for a `VERIFIED` payment: intent, decision, evidence digests, final state; a digest and, once designed, a signature. |
 | **AuditEvent** | Append-only record of who/what changed what and why. Hash-chained so tampering is detectable ([ADR-0009](../decisions/0009-settlement-verification-model.md)). |
+
+## Shared kernel (implemented)
+
+`services/kernel` holds the value types every module uses. It imports only the Go standard library (checked by a test and by `depguard`).
+
+| Type | Rules |
+|---|---|
+| `Network` | CAIP-2 chain id (`stellar:testnet`, `eip155:11155111`); namespace 3-8 chars `[-a-z0-9]`, reference 1-32 chars `[-_a-zA-Z0-9]`. The only network constant is `StellarTestnet`; there is none for a production network. |
+| `Asset` | `Network` + asset id (1-128 printable ASCII, no spaces) + `Decimals` (0-18). Comparable: the same id with 7 and with 6 decimals are **different** assets. |
+| `Money` | `Asset` + non-negative `int64` count of the smallest unit (the range of a Stellar amount). No constructor takes a float. `ParseMoney` accepts only plain decimals (no sign, exponent, separators or leading zeros) and refuses more fractional digits than the asset has: extra digits that carry value are `ErrPrecisionLoss`, redundant trailing zeros are `ErrInvalidAmount` (one spelling per amount). `Add`, `Sub` and `Cmp` fail across assets and on the zero-value `Money{}` (`IsValid`); `Add` fails on overflow and `Sub` on a negative result. |
+| Precision | `Rescale` moves the decimal point between two asset representations that an explicit **`Equivalence`** states to be the same unit (`NewEquivalence(usdcStellar7, usdcEvm6)`), so a value cannot be relabelled as an unrelated asset; it fails with `ErrAssetMismatch` if the value's asset is not on either side. It **fails with `*PrecisionLossError`** (matches `ErrPrecisionLoss`) if value would be dropped; the error carries the converted value and the remainder. `SplitRescale` is the explicit lossy form: it returns the converted value *and* the remainder, so `converted * 10^k + remainder == original`. 1.0000001 USDC at 7 decimals to 6 decimals leaves a remainder of 0.0000001. The `Equivalence` is created in one reviewed place (an adapter or configuration), not at each call site. |
+| `ID` | `<prefix>_<26 lowercase base32 chars>` (128 bits), for example `pi_...`. A struct with no exported fields: the only sources are `ParseID(want, s)`, which rejects other kinds and non-canonical spellings, and an `IDGenerator`. The zero `ID` is invalid. Prefixes `agt` and `pi` are reserved for the Agent and PaymentIntent entities that arrive with EPIC-02. |
+| `Clock`, `IDGenerator` | Interfaces domain code receives. `SystemClock` (wall time only: compare instants, do not measure durations with it) and `RandomIDs` for production; `FakeClock` and `SequentialIDs` for deterministic tests. |
 
 ## Invariants
 

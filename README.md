@@ -61,10 +61,11 @@ A single Go binary hosts all modules. Modules talk through small interfaces; ada
 
 | Item | State |
 |---|---|
-| Architecture docs, 14 ADRs, threat model | Written. Decisions marked *Proposed* are not final. |
+| Architecture docs, 15 ADRs, threat model | Written. Decisions marked *Proposed* are not final. |
 | Integration assessments (Stellar, Soroban, x402, MPP, CCTP, LayerZero) | Written from official documentation. **Nothing was executed on a testnet yet.** See [docs/integrations](docs/integrations/README.md). |
 | Go API skeleton (`/healthz`, `/v1/meta`, RFC 9457 errors) | Implemented and tested. |
 | Payment lifecycle state machine | Implemented and tested ([`services/payment-engine/lifecycle`](services/payment-engine/lifecycle/state.go)). |
+| Shared kernel: `Money` (integer, no floats, explicit precision conversion), `Asset`, `Network`, IDs, `Clock` | Implemented and tested ([`services/kernel`](services/kernel/money.go)). |
 | TypeScript client for `/v1/meta` | Implemented and tested. |
 | CI, issue templates, backlog | Configured. Backlog lives in GitHub Issues. |
 | Payments, policies, protocol adapters, interoperability, settlement | **Not implemented.** Planned in the backlog. |

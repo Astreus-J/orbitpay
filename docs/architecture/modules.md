@@ -8,7 +8,7 @@ One Go module (`github.com/Astreus-J/orbitpay`). Modules are packages, not servi
 
 ```text
 apps/api/                         composition root (main, config, HTTP)
-services/kernel/                  shared kernel: Money, Asset, Network, IDs, Clock (small, no I/O)  [planned]
+services/kernel/                  shared kernel: Money, Asset, Network, IDs, Clock (small, no I/O)
 services/<module>/                public API of a module: types and ports (interfaces)
 services/<module>/internal/...    implementation, invisible to other modules (compiler-enforced)
 adapters/<name>/                  implements ports defined by services
