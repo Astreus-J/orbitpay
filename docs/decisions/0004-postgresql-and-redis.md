@@ -16,7 +16,7 @@ Payment state, policy history and audit trails must be durable, consistent and q
 - **PostgreSQL is the only source of truth** for intents, decisions, approvals, evidence, receipts, audit events, API credentials (hashed) and policies.
 - **Redis is non-authoritative.** Allowed uses: rate-limit counters, caches of derivable data, job queues whose jobs can be reconstructed from PostgreSQL. Forbidden: idempotency records, spending counters used for authorization, payment state. The system must remain correct if Redis is flushed.
 - Idempotency and period limits use PostgreSQL transactions and locks.
-- Migrations are forward-only and explicit. The migration tool is chosen in EPIC-02.
+- Migrations are forward-only and explicit. The migration tool is golang-migrate behind `scripts/migrate.sh` ([ADR-0016](0016-database-migration-tooling.md)).
 
 ## Alternatives considered
 
