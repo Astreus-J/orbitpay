@@ -36,7 +36,7 @@ apps  ──▶  services  ◀──  adapters
 
 | Port | Defined by | Implemented by |
 |---|---|---|
-| `Signer` (request a signature for a prepared payload) | payment-engine | outside OrbitPay: local agent key, wallet integration (never in the API process) |
+| `Signer` (request a signature for a prepared payload) | payment-engine, package `signer` | outside OrbitPay: local agent key, wallet integration (never in the API process); for tests only, `signer/signertest` (key generated at run time, testnet only) |
 | `ChainClient` (simulate, submit, observe, finality) | payment-engine, package `chain` ([blockchain-integration.md](blockchain-integration.md)); test double `chain/mockchain` | `adapters/stellar` (not built yet) |
 | `ProtocolAdapter` (parse demand, build credential, parse settlement) | payment-engine | `adapters/x402`, `adapters/mpp` |
 | `BridgeAdapter` (quote, initiate, track, normalize status) | interoperability | `adapters/cctp`, `adapters/layerzero` |

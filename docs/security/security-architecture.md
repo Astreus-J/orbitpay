@@ -30,7 +30,7 @@ Everything crossing the bottom boundary is untrusted input: demands, settlement 
 | Item | Rule |
 |---|---|
 | User signing keys and seeds | **Never** reach the OrbitPay backend, its database, logs, or CI. Signing runs through a `Signer` the user controls (agent-local key, wallet, or an explicitly authorized wallet service). |
-| Test keys | Created at run time by test harnesses on testnet only, never committed. `.gitignore` excludes key material patterns; CI never has signing secrets. |
+| Test keys | Created at run time by test harnesses on testnet only, never committed. `.gitignore` excludes key material patterns; CI never has signing secrets. The only implementation of the `Signer` port in the repository is `signer/signertest`: it generates its key in memory, has no way to be given one, shows only its address when printed, logged or encoded, imports nothing that writes to disk, a network or a log, refuses everything but `stellar:testnet` and any payload that looks like mainnet, and cannot be imported by production code (lint rule plus a test). |
 | API credentials | Generated with a cryptographically secure source, shown once, stored hashed, never accepted in URLs, never logged. |
 | Receipt signing key (if adopted) | An OrbitPay attestation key that holds no funds; custody and rotation designed in ADR-0009 before use. |
 | Infrastructure secrets | Provided by the platform secret store; file-based secrets preferred; never in images or the repository. |

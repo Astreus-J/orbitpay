@@ -7,7 +7,7 @@ Status: tools and rules below are **configured and enforced in CI** unless marke
 - `gofmt` and `goimports` clean (CI fails otherwise).
 - `go vet`, `go build`, `go test -race -count=1`.
 - `golangci-lint` v2 with `default: standard` plus `bodyclose`, `depguard`, `errorlint`, `gosec`, `misspell`, `unparam` ([.golangci.yml](../../.golangci.yml)).
-- **Module boundaries are lint rules** (`depguard`): services must not import `apps/` or `adapters/`; adapters must not import `apps/`.
+- **Module boundaries are lint rules** (`depguard`): services must not import `apps/` or `adapters/`; adapters must not import `apps/`; **no file but a `_test.go` imports the test signer** (`services/payment-engine/signer/signertest`), which holds a run-time-generated testnet key. A test over every source file of the module (`signer/boundary_test.go`) enforces the same rule, so removing the lint rule is not enough to let one through.
 - Errors: wrap with `%w`, compare with `errors.Is/As`; no swallowed errors; errors cross module boundaries as typed values, and the API maps them to problem types in one place.
 - Context: first parameter on anything that does I/O; always honor cancellation.
 - No `panic` for control flow; no package-level mutable state outside `main`.
