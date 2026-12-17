@@ -1,0 +1,56 @@
+{
+  "amount": 50000000,
+  "asset": "native",
+  "calls": {
+    "getLatestLedger": {
+      "id": "209bd3af8e36f60dfa8f5141c4ece928e08caaa8614e4a375f837fe698e7bd71",
+      "protocolVersion": 30,
+      "sequence": 6305432
+    },
+    "getLedgerEntries": {
+      "entries": [
+        {
+          "key": "AAAAAAAAAAA78Ukt+2OruaRZa2bUPkzVqwmCEohhHlXRwvZQjQQ+YA==",
+          "xdr": "AAAAAAAAAAA78Ukt+2OruaRZa2bUPkzVqwmCEohhHlXRwvZQjQQ+YAAAABdFe9wUAGA2lgAAAAEAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAABgNpgAAAAAayRy3w==",
+          "lastModifiedLedgerSeq": 6305432,
+          "extXdr": "AAAAAA=="
+        }
+      ],
+      "latestLedger": 6305432
+    },
+    "getNetwork": {
+      "friendbotUrl": "https://friendbot.stellar.org/",
+      "passphrase": "Test SDF Network ; September 2015",
+      "protocolVersion": 30
+    },
+    "simulateTransaction": {
+      "latestLedger": 6305432,
+      "minResourceFee": "11661",
+      "results": [
+        {
+          "auth": [
+            "AAAAAAAAAAAAAAAB15KLcsJwPM/q9+uf9O9NUEpVqLl5/JtFDqLIQrTRzmEAAAAIdHJhbnNmZXIAAAADAAAAEgAAAAAAAAAAO/FJLftjq7mkWWtm1D5M1asJghKIYR5V0cL2UI0EPmAAAAASAAAAAAAAAAB1AubrSP9gJMvTpxjtyWdBLaJmFCyxGgurDTQBVR+WswAAAAoAAAAAAAAAAAAAAAAC+vCAAAAAAA=="
+          ],
+          "xdr": "AAAAAQ=="
+        }
+      ],
+      "transactionData": "AAAAAAAAAAEAAAAGAAAAAdeSi3LCcDzP6vfrn/TvTVBKVai5efybRQ6iyEK00c5hAAAAFAAAAAEAAAACAAAAAAAAAAA78Ukt+2OruaRZa2bUPkzVqwmCEohhHlXRwvZQjQQ+YAAAAAAAAAAAdQLm60j/YCTL06cY7clnQS2iZhQssRoLqw00AVUflrMAAwdwAAAAkAAAAOwAAAAAAAAtjQ=="
+    }
+  },
+  "hash": "18fc6c992410c0d6262a5f91e0f8bf4885df54d78dcc0f5d0d86eb9e0327708c",
+  "outcome": "\u003cnil\u003e",
+  "payee": "GB2QFZXLJD7WAJGL2OTRR3OJM5AS3ITGCQWLCGQLVMGTIAKVD6LLGOGJ",
+  "recorded": "2026-12-17T23:40:20Z",
+  "reference": "",
+  "scenario": "payee_missing",
+  "source": "GA57CSJN7NR2XONELFVWNVB6JTK2WCMCCKEGCHSV2HBPMUENAQ7GBW3R",
+  "submittedAfterwards": {
+    "errorResult": "",
+    "hashMatchesPrepared": true,
+    "ledger": 6305433,
+    "sendStatus": "PENDING",
+    "status": "SUCCESS",
+    "withinValidUntil": true
+  },
+  "validUntil": 6305492
+}

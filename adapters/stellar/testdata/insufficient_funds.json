@@ -1,0 +1,40 @@
+{
+  "amount": 900000000000000,
+  "asset": "native",
+  "calls": {
+    "getLatestLedger": {
+      "id": "c87ac1a58786b9fc1b1259df1bdc15f9be37d53284ccdea791bb5dc737ce1ef1",
+      "protocolVersion": 30,
+      "sequence": 6305433
+    },
+    "getLedgerEntries": {
+      "entries": [
+        {
+          "key": "AAAAAAAAAAA78Ukt+2OruaRZa2bUPkzVqwmCEohhHlXRwvZQjQQ+YA==",
+          "xdr": "AAAAAAAAAAA78Ukt+2OruaRZa2bUPkzVqwmCEohhHlXRwvZQjQQ+YAAAABdCgNBgAGA2lgAAAAIAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAABgNpkAAAAAayRy5A==",
+          "lastModifiedLedgerSeq": 6305433,
+          "extXdr": "AAAAAA=="
+        }
+      ],
+      "latestLedger": 6305433
+    },
+    "getNetwork": {
+      "friendbotUrl": "https://friendbot.stellar.org/",
+      "passphrase": "Test SDF Network ; September 2015",
+      "protocolVersion": 30
+    },
+    "simulateTransaction": {
+      "error": "HostError: Error(Contract, #10)",
+      "latestLedger": 6305433
+    }
+  },
+  "hash": "",
+  "outcome": "chain: simulation failed: the network would not execute the payment",
+  "payee": "GAVV7GUQJ77TBVPBI3NTR5PBZFLIUN2EVVPTTBDGZYOBMSADITC7JA33",
+  "recorded": "2026-12-17T23:40:21Z",
+  "reference": "",
+  "scenario": "insufficient_funds",
+  "source": "GA57CSJN7NR2XONELFVWNVB6JTK2WCMCCKEGCHSV2HBPMUENAQ7GBW3R",
+  "submittedAfterwards": null,
+  "validUntil": 0
+}

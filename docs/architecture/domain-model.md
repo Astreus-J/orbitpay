@@ -58,7 +58,7 @@ AuditEvent  (append-only; every state change and every decision)
 | Changing state | `Intent.Transition(to, now)` returns a new intent if `lifecycle.Transition` allows the move (otherwise an error matching `lifecycle.ErrIllegalTransition`) and changes nothing else. The only way a stored state changes is `IntentStore.Transition`, a compare-and-set: see [State changes](#state-changes-and-the-audit-chain). |
 | Ports | `IntentStore` (`CreateWithKey`, `FindByKey`, `Get`, `Transition`; errors `ErrIntentExists`, `ErrIdempotencyKeyTaken`, `ErrIdempotencyKeyNotFound`, `ErrIntentNotFound`, `ErrStateConflict`), `Catalog`, and the kernel's `Clock` and `IDGenerator`. Implementations of `Catalog` and `IntentStore` must be safe for concurrent use. The module never imports adapters or apps. |
 | Failure kinds | Invalid terms are a `*ValidationError`, returned before an id is generated or the store is called. A failing store or id source is returned wrapped and is never a validation error. |
-| Not here | Real address formats. The Stellar canonicaliser belongs to the Stellar adapter (E03-03) and is injected through the `Catalog`; until then only test doubles exist. An asset is matched on network, id **and decimals**, and error messages show the decimals. |
+| Not here | Real address formats. The Stellar canonicaliser lives in the Stellar adapter (`adapters/stellar`, E03-03) and is injected through the `Catalog` by the composition root (`apps/api`). An asset is matched on network, id **and decimals**, and error messages show the decimals. |
 
 ## Data (schema v1, implemented)
 

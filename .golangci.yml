@@ -35,6 +35,15 @@ linters:
           deny:
             - pkg: github.com/Astreus-J/orbitpay/services/payment-engine/signer/signertest
               desc: the test signer is for _test.go files only; production code asks a Signer it is given
+        # Only the Stellar adapter speaks to the Stellar SDK: everything else sees the ChainClient
+        # port. A test in adapters/stellar (imports_test.go) also keeps the adapter off the SDK's
+        # key package and away from signing.
+        stellar-sdk-only-in-its-adapter:
+          files:
+            - "!**/adapters/stellar/**"
+          deny:
+            - pkg: github.com/stellar/go-stellar-sdk
+              desc: the Stellar SDK belongs to adapters/stellar; other code uses the chain.Client port
         adapters-do-not-reach-up:
           files:
             - "**/adapters/**"

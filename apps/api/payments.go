@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/Astreus-J/orbitpay/adapters/postgres"
+	"github.com/Astreus-J/orbitpay/adapters/stellar"
 	"github.com/Astreus-J/orbitpay/apps/api/internal/config"
 	"github.com/Astreus-J/orbitpay/apps/api/internal/httpapi"
 	"github.com/Astreus-J/orbitpay/services/access"
@@ -64,10 +65,13 @@ func buildPayments(ctx context.Context, cfg config.Payments, clock kernel.Clock,
 	return httpapi.PaymentIntentRoutes(log, auth, svc), pool.Close, nil
 }
 
-// paymentCatalog says what this deployment accepts. No asset is enabled yet: the Stellar adapter
-// (E03-03) is what knows a real address format and registers the testnet assets, and a catalog
-// with a made-up validator would accept payments to addresses that do not exist. Until then every
-// creation is refused with 422 unsupported_asset, and reading intents works for any that exist.
+// paymentCatalog says what this deployment accepts: the assets of the Stellar testnet (lumens and
+// USDC) and nothing else, with the Stellar adapter's address check, the only one that knows what an
+// account looks like. No other network is enabled and no cross-network route exists. Creating an
+// intent only records it: nothing in this process prepares or submits a payment yet.
 func paymentCatalog() (paymentengine.Catalog, error) {
-	return paymentengine.NewStaticCatalog(nil, nil, nil)
+	return paymentengine.NewStaticCatalog(
+		stellar.TestnetAssets(), nil,
+		map[kernel.Network]paymentengine.AddressCanonicalizer{kernel.StellarTestnet: stellar.CanonicalAddress},
+	)
 }

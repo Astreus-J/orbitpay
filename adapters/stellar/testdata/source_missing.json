@@ -1,0 +1,29 @@
+{
+  "amount": 50000000,
+  "asset": "native",
+  "calls": {
+    "getLatestLedger": {
+      "id": "c87ac1a58786b9fc1b1259df1bdc15f9be37d53284ccdea791bb5dc737ce1ef1",
+      "protocolVersion": 30,
+      "sequence": 6305433
+    },
+    "getLedgerEntries": {
+      "entries": [],
+      "latestLedger": 6305433
+    },
+    "getNetwork": {
+      "friendbotUrl": "https://friendbot.stellar.org/",
+      "passphrase": "Test SDF Network ; September 2015",
+      "protocolVersion": 30
+    }
+  },
+  "hash": "",
+  "outcome": "chain: account not found: the source",
+  "payee": "GAVV7GUQJ77TBVPBI3NTR5PBZFLIUN2EVVPTTBDGZYOBMSADITC7JA33",
+  "recorded": "2026-12-17T23:40:23Z",
+  "reference": "",
+  "scenario": "source_missing",
+  "source": "GCORBEYH5EJPU23ABSVTIAZ7WC2PJ4TZAILYQZ7W5GK6N7QWMSNP44UD",
+  "submittedAfterwards": null,
+  "validUntil": 0
+}

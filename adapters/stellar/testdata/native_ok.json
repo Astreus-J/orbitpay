@@ -1,0 +1,56 @@
+{
+  "amount": 50000000,
+  "asset": "native",
+  "calls": {
+    "getLatestLedger": {
+      "id": "e4511c38eeb7dc817e5955ba519918f44136a32fc246fce7643ca9014874b3ed",
+      "protocolVersion": 30,
+      "sequence": 6305431
+    },
+    "getLedgerEntries": {
+      "entries": [
+        {
+          "key": "AAAAAAAAAAA78Ukt+2OruaRZa2bUPkzVqwmCEohhHlXRwvZQjQQ+YA==",
+          "xdr": "AAAAAAAAAAA78Ukt+2OruaRZa2bUPkzVqwmCEohhHlXRwvZQjQQ+YAAAABdIdugAAGA2lgAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAA",
+          "lastModifiedLedgerSeq": 6305430,
+          "extXdr": "AAAAAA=="
+        }
+      ],
+      "latestLedger": 6305431
+    },
+    "getNetwork": {
+      "friendbotUrl": "https://friendbot.stellar.org/",
+      "passphrase": "Test SDF Network ; September 2015",
+      "protocolVersion": 30
+    },
+    "simulateTransaction": {
+      "latestLedger": 6305431,
+      "minResourceFee": "11717",
+      "results": [
+        {
+          "auth": [
+            "AAAAAAAAAAAAAAAB15KLcsJwPM/q9+uf9O9NUEpVqLl5/JtFDqLIQrTRzmEAAAAIdHJhbnNmZXIAAAADAAAAEgAAAAAAAAAAO/FJLftjq7mkWWtm1D5M1asJghKIYR5V0cL2UI0EPmAAAAASAAAAAAAAAAArX5qQT/8w1eFG2zj14clWijdErV85hGbOHBZIA0TF9AAAAAoAAAAAAAAAAAAAAAAC+vCAAAAAAA=="
+          ],
+          "xdr": "AAAAAQ=="
+        }
+      ],
+      "transactionData": "AAAAAAAAAAEAAAAGAAAAAdeSi3LCcDzP6vfrn/TvTVBKVai5efybRQ6iyEK00c5hAAAAFAAAAAEAAAACAAAAAAAAAAArX5qQT/8w1eFG2zj14clWijdErV85hGbOHBZIA0TF9AAAAAAAAAAAO/FJLftjq7mkWWtm1D5M1asJghKIYR5V0cL2UI0EPmAAAzHUAAABIAAAASAAAAAAAAAtxQ=="
+    }
+  },
+  "hash": "8ec5e16fe723f849ef072972cf16a90196ddb7ce9d8632152da3f8e669eb6789",
+  "outcome": "\u003cnil\u003e",
+  "payee": "GAVV7GUQJ77TBVPBI3NTR5PBZFLIUN2EVVPTTBDGZYOBMSADITC7JA33",
+  "recorded": "2026-12-17T23:40:16Z",
+  "reference": "",
+  "scenario": "native_ok",
+  "source": "GA57CSJN7NR2XONELFVWNVB6JTK2WCMCCKEGCHSV2HBPMUENAQ7GBW3R",
+  "submittedAfterwards": {
+    "errorResult": "",
+    "hashMatchesPrepared": true,
+    "ledger": 6305432,
+    "sendStatus": "PENDING",
+    "status": "SUCCESS",
+    "withinValidUntil": true
+  },
+  "validUntil": 6305491
+}
