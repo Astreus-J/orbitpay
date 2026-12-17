@@ -16,7 +16,7 @@ Status: **Proposed**. "Exists" marks what is implemented today; everything else 
 | Layer | Purpose | Tooling | Status |
 |---|---|---|---|
 | **Unit** | Pure logic: state machine, policy evaluator, money, parsers | `go test`, Vitest | Exists: lifecycle, config, HTTP handlers, SDK client |
-| **Integration** | Module plus real PostgreSQL/Redis (containers), and opt-in testnet | `go test` with tags | Planned |
+| **Integration** | Module plus real PostgreSQL/Redis (containers), and opt-in testnet | `go test` with tags | Partly exists: the migration pipeline is tested against a PostgreSQL service in CI (`scripts/migrate/selftest.sh`); module-level integration tests are planned |
 | **API contract** | The server behaves as the OpenAPI file says; the SDK matches it | OpenAPI lint and schema checks; generated SDK types | Planned (the YAML parses; schema lint not yet run) |
 | **Adapter conformance** | Every adapter passes one shared suite plus its fixtures | shared suite per port | Planned |
 | **End-to-end** | A full payment through API → policy → mock chain → verified receipt; a recorded testnet run for milestones | compose stack, mock chain | Planned |

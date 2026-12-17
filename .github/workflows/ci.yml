@@ -12,7 +12,8 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Job names are the required status checks in docs/development/github-setup.md.
+# Job names are the required status checks in docs/development/github-setup.md, except `migrations`
+# (not required yet; making it so means editing both rulesets).
 # Third-party actions are pinned to a commit SHA; Dependabot keeps them current.
 jobs:
   go:
@@ -71,6 +72,45 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go run ./scripts/docscheck
+
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: orbitpay
+          POSTGRES_DB: orbitpay
+          POSTGRES_PASSWORD: ci-throwaway-database
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U orbitpay -d orbitpay"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      ORBITPAY_DB_HOST: 127.0.0.1
+      ORBITPAY_DB_PORT: "5432"
+      ORBITPAY_DB_USER: orbitpay
+      ORBITPAY_DB_NAME: orbitpay
+      ORBITPAY_DB_PASSWORD: ci-throwaway-database
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Fails the job if any migration in db/migrations is broken or badly named.
+      - name: Apply every migration to a fresh PostgreSQL
+        run: scripts/migrate.sh up
+      - name: A second run changes nothing
+        run: scripts/migrate.sh up
+      # Proves the pipeline itself: good migrations apply, a broken one fails, bad names are
+      # refused, two runners apply once, the password stays off command lines.
+      - name: Self-test the migration pipeline
+        run: scripts/migrate/selftest.sh
 
   docker-build:
     name: docker-build

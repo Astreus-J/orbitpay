@@ -39,7 +39,7 @@ Status: **Proposed**. Only the local development stack and the container image e
 
 ## Database
 
-PostgreSQL is the source of truth. Schema changes are forward-only migrations applied explicitly (a migration tool is chosen in EPIC-02), never auto-applied by the API on start in shared environments. Backups and retention are an operational requirement before any non-demo use.
+PostgreSQL is the source of truth. Schema changes are forward-only migrations applied explicitly (golang-migrate through `scripts/migrate.sh`, [ADR-0016](../decisions/0016-database-migration-tooling.md); how to run it: [migrations.md](../development/migrations.md)), never auto-applied by the API on start in shared environments. Backups and retention are an operational requirement before any non-demo use.
 
 ## Observability
 

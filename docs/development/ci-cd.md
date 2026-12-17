@@ -1,6 +1,6 @@
 # CI/CD strategy
 
-Status: CI is **configured** in `.github/workflows/`. The five jobs of `ci.yml` passed on GitHub for the initial commit on `main`; the PR-validation jobs only run on pull requests and are verified through the pull request that introduced them (see [github-setup.md](github-setup.md)).
+Status: CI is **configured** in `.github/workflows/`. The five required jobs of `ci.yml` passed on GitHub for the initial commit on `main` (`migrations` was added later and is not required yet); the PR-validation jobs only run on pull requests and are verified through the pull request that introduced them (see [github-setup.md](github-setup.md)).
 
 ## Principles
 
@@ -14,11 +14,11 @@ Status: CI is **configured** in `.github/workflows/`. The five jobs of `ci.yml` 
 
 | Workflow | Trigger | Jobs (required checks in bold) |
 |---|---|---|
-| [`ci.yml`](../../.github/workflows/ci.yml) | pull request; push to `main` or `develop` | **`go`** (gofmt, vet, build, test with `-race`), **`go-lint`** (golangci-lint v2.16.0), **`typescript`** (`npm ci`, lint, typecheck, test, build), **`docs`** (`go run ./scripts/docscheck`), **`docker-build`** (image build, compose config; nothing pushed) |
+| [`ci.yml`](../../.github/workflows/ci.yml) | pull request; push to `main` or `develop` | **`go`** (gofmt, vet, build, test with `-race`), **`go-lint`** (golangci-lint v2.16.0), **`typescript`** (`npm ci`, lint, typecheck, test, build), **`docs`** (`go run ./scripts/docscheck`), **`docker-build`** (image build, compose config; nothing pushed); `migrations` (applies `db/migrations` to a fresh PostgreSQL service and runs the pipeline self-test; not a required check yet) |
 | [`pr-validation.yml`](../../.github/workflows/pr-validation.yml) | pull request opened/edited/synchronized | **`linked-issue`**: the PR body must reference an issue (`Closes #n`, `Refs #n`); not required for `release/*` PRs and the `main` into `develop` back-merge. **`gitflow`**: branch names and base/head combinations ([ADR-0015](../decisions/0015-gitflow-branching-and-versioning.md)), and a Conventional Commit title. Both skipped for Dependabot |
 | [`dependabot.yml`](../../.github/dependabot.yml) | weekly | Go modules, npm, GitHub Actions, Docker base images; pull requests target `develop` |
 
-The seven bold names are the required status checks in [`ruleset-main.json`](../../scripts/github/ruleset-main.json) and [`ruleset-develop.json`](../../scripts/github/ruleset-develop.json).
+The seven required status checks are `go`, `go-lint`, `typescript`, `docs`, `docker-build`, `linked-issue` and `gitflow`; they are in [`ruleset-main.json`](../../scripts/github/ruleset-main.json) and [`ruleset-develop.json`](../../scripts/github/ruleset-develop.json).
 
 ## Merge flow (GitFlow, [ADR-0015](../decisions/0015-gitflow-branching-and-versioning.md))
 
