@@ -19,8 +19,12 @@ const (
 	ProtocolX402 ProtocolKind = "x402"
 )
 
-// maxProtocolReference bounds the opaque protocol reference.
-const maxProtocolReference = 256
+const (
+	// maxProtocolReference bounds the opaque protocol reference.
+	maxProtocolReference = 256
+	// maxAccountField bounds an account's network and address, before any catalog sees them.
+	maxAccountField = 256
+)
 
 // ProtocolContext links an intent to the protocol exchange it answers. Reference is an
 // opaque pointer chosen by the protocol adapter, for example a digest of the payment
@@ -81,8 +85,15 @@ type Intent struct {
 // Validate checks the terms against the rules at time now and returns a
 // *ValidationError listing every problem, or nil. It never panics, whatever the input.
 func (t Terms) Validate(now time.Time, r Rules) error {
+	_, err := t.normalize(now, r)
+	return err
+}
+
+// normalize validates the terms and returns them with the payer and payee addresses in
+// their canonical form. The intent stores only the canonical form.
+func (t Terms) normalize(now time.Time, r Rules) (Terms, error) {
 	if r.Catalog == nil || r.MaxExpiry <= 0 {
-		return errors.New("paymentengine: rules need a catalog and a positive MaxExpiry")
+		return Terms{}, errors.New("paymentengine: rules need a catalog and a positive MaxExpiry")
 	}
 	var v []Violation
 	add := func(field string, err error) { v = append(v, Violation{Field: field, Err: err}) }
@@ -101,7 +112,7 @@ func (t Terms) Validate(now time.Time, r Rules) error {
 
 	srcKnown := t.Amount.IsValid() && r.Catalog.SupportsAsset(src)
 	if t.Amount.IsValid() && !srcKnown {
-		add("amount.asset", fmt.Errorf("%w: %s", ErrUnsupportedAsset, src))
+		add("amount.asset", fmt.Errorf("%w: %s", ErrUnsupportedAsset, assetLabel(src)))
 	}
 	dstKnown := !t.Destination.IsZero() && r.Catalog.SupportsAsset(t.Destination)
 	if !dstKnown {
@@ -112,14 +123,15 @@ func (t Terms) Validate(now time.Time, r Rules) error {
 		case src.Network() == t.Destination.Network() && src != t.Destination:
 			add("destination", fmt.Errorf("%w: converting between assets on one network is not supported", ErrUnsupportedRoute))
 		case !r.Catalog.SupportsRoute(src, t.Destination):
-			add("destination", fmt.Errorf("%w: %s to %s is not enabled", ErrUnsupportedRoute, src, t.Destination))
+			add("destination", fmt.Errorf("%w: %s to %s is not enabled", ErrUnsupportedRoute, assetLabel(src), assetLabel(t.Destination)))
 		}
 	}
 
-	validateAccount("payer", t.Payer, src.Network(), t.Amount.IsValid(), r.Catalog, add)
-	validateAccount("payee", t.Payee, t.Destination.Network(), !t.Destination.IsZero(), r.Catalog, add)
-	if t.Payer.Network != "" && t.Payer == t.Payee {
-		add("payee", ErrSamePayerAndPayee)
+	payer, payerOK := validateAccount("payer", t.Payer, src.Network(), t.Amount.IsValid(), r.Catalog, add)
+	payee, payeeOK := validateAccount("payee", t.Payee, t.Destination.Network(), !t.Destination.IsZero(), r.Catalog, add)
+	// Compared in canonical form, so two spellings of one account are the same account.
+	if payerOK && payeeOK && payer == payee {
+		add("payee.address", ErrSamePayerAndPayee)
 	}
 
 	switch {
@@ -135,23 +147,45 @@ func (t Terms) Validate(now time.Time, r Rules) error {
 		add("protocol", err)
 	}
 
-	if len(v) == 0 {
-		return nil
+	if len(v) > 0 {
+		return Terms{}, &ValidationError{Violations: v}
 	}
-	return &ValidationError{Violations: v}
+	t.Payer, t.Payee = payer, payee
+	return t, nil
 }
 
-func validateAccount(field string, a AccountRef, want kernel.Network, haveAsset bool, c Catalog, add func(string, error)) {
-	switch {
-	case a.Network == "" && a.Address == "":
-		add(field, fmt.Errorf("%w: missing", ErrInvalidAddress))
-	case haveAsset && a.Network != want:
-		add(field+".network", fmt.Errorf("%w: %q, but the asset is on %q", ErrNetworkMismatch, a.Network, want))
-	default:
-		if err := c.ValidateAddress(a.Network, a.Address); err != nil {
-			add(field+".address", fmt.Errorf("%w: %w", ErrInvalidAddress, err))
-		}
+// validateAccount checks one account and returns it with the address in canonical form.
+// ok is false if the account is invalid; every problem is reported on field+".network" or
+// field+".address".
+func validateAccount(field string, a AccountRef, want kernel.Network, haveAsset bool, c Catalog, add func(string, error)) (canonical AccountRef, ok bool) {
+	if a.Network == "" {
+		add(field+".network", fmt.Errorf("%w: network is missing", ErrInvalidAddress))
 	}
+	if a.Address == "" {
+		add(field+".address", fmt.Errorf("%w: address is missing", ErrInvalidAddress))
+	}
+	if a.Network == "" || a.Address == "" {
+		return a, false
+	}
+	// Bound untrusted text before any catalog or error message sees it.
+	if len(a.Network) > maxAccountField {
+		add(field+".network", fmt.Errorf("%w: longer than %d bytes", ErrInvalidAddress, maxAccountField))
+		return a, false
+	}
+	if len(a.Address) > maxAccountField {
+		add(field+".address", fmt.Errorf("%w: longer than %d bytes", ErrInvalidAddress, maxAccountField))
+		return a, false
+	}
+	if haveAsset && a.Network != want {
+		add(field+".network", fmt.Errorf("%w: %q, but the asset is on %q", ErrNetworkMismatch, a.Network, want))
+		return a, false
+	}
+	addr, err := c.CanonicalAddress(a.Network, a.Address)
+	if err != nil {
+		add(field+".address", fmt.Errorf("%w: %w", ErrInvalidAddress, err))
+		return a, false
+	}
+	return AccountRef{Network: a.Network, Address: addr}, true
 }
 
 func (p ProtocolContext) validate() error {
@@ -161,6 +195,9 @@ func (p ProtocolContext) validate() error {
 			return fmt.Errorf("%w: a direct payment has no reference", ErrInvalidProtocolContext)
 		}
 	case ProtocolX402:
+		if p.Reference == "" {
+			return fmt.Errorf("%w: an x402 payment needs the reference of the requirement it answers", ErrInvalidProtocolContext)
+		}
 		if len(p.Reference) > maxProtocolReference {
 			return fmt.Errorf("%w: reference longer than %d bytes", ErrInvalidProtocolContext, maxProtocolReference)
 		}
@@ -170,28 +207,31 @@ func (p ProtocolContext) validate() error {
 			}
 		}
 	default:
-		return fmt.Errorf("%w: unknown kind %q", ErrInvalidProtocolContext, p.Kind)
+		return fmt.Errorf("%w: unknown kind %q", ErrInvalidProtocolContext, clip(string(p.Kind)))
 	}
 	return nil
 }
 
+// assetLabel names an asset for a message. Decimals are part of an asset's identity, so
+// they are shown: USDC with 6 decimals is not the enabled USDC with 7.
 func assetLabel(a kernel.Asset) string {
 	if a.IsZero() {
 		return "missing"
 	}
-	return a.String()
+	return fmt.Sprintf("%s (%d decimals)", a, a.Decimals())
 }
 
 // NewIntent validates terms and returns a new intent in the REQUESTED state. id must be
 // a payment intent id; now is the creation time.
 func NewIntent(id kernel.ID, t Terms, now time.Time, r Rules) (Intent, error) {
-	if err := t.Validate(now, r); err != nil {
+	t, err := t.normalize(now, r)
+	if err != nil {
 		return Intent{}, err
 	}
 	return newValidated(id, t, now)
 }
 
-// newValidated builds the intent from terms that already passed Validate.
+// newValidated builds the intent from terms that already passed normalize.
 func newValidated(id kernel.ID, t Terms, now time.Time) (Intent, error) {
 	if id.IsZero() || id.Prefix() != kernel.PrefixPaymentIntent {
 		return Intent{}, fmt.Errorf("paymentengine: id %q is not a payment intent id", id)

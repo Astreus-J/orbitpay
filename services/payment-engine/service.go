@@ -9,6 +9,7 @@ import (
 )
 
 // IntentStore persists intents. The engine declares it; a database adapter implements it.
+// Implementations must be safe for concurrent use.
 type IntentStore interface {
 	// Create stores a new intent. It returns ErrIntentExists if the id is taken.
 	Create(ctx context.Context, intent Intent) error
@@ -50,7 +51,8 @@ func (s *Service) CreateIntent(ctx context.Context, t Terms) (Intent, error) {
 		return Intent{}, err
 	}
 	now := s.clock.Now()
-	if err := t.Validate(now, s.rules); err != nil {
+	t, err := t.normalize(now, s.rules)
+	if err != nil {
 		return Intent{}, err
 	}
 	id, err := s.ids.NewID(kernel.PrefixPaymentIntent)

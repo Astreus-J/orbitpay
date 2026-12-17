@@ -9,19 +9,27 @@ import (
 // Catalog is the port through which the engine learns what this deployment accepts. It
 // holds knowledge the engine must not hard-code: which assets and routes are enabled, and
 // what a valid address looks like on each network (chain knowledge lives in adapters).
+//
+// Implementations must be safe for concurrent use and must give stable answers while a
+// request is being validated: the engine shares one Catalog across all callers.
 type Catalog interface {
 	// SupportsAsset reports whether the asset is enabled.
 	SupportsAsset(kernel.Asset) bool
 	// SupportsRoute reports whether value can move from src to dst. For a single-chain
 	// payment src and dst are the same asset.
 	SupportsRoute(src, dst kernel.Asset) bool
-	// ValidateAddress returns nil if address is well formed on the network, otherwise an
-	// error that says why. An unknown network is an error.
-	ValidateAddress(network kernel.Network, address string) error
+	// CanonicalAddress validates address for the network and returns its one canonical
+	// spelling, or an error that says why it is invalid. An unknown network is an error.
+	//
+	// Two spellings of one account must give the same result (for example hex addresses
+	// that differ only in letter case). The engine stores and compares only the canonical
+	// form, so self-payment checks, allowlists and limits cannot be bypassed by spelling.
+	CanonicalAddress(network kernel.Network, address string) (string, error)
 }
 
-// AddressValidator checks the format of an address on one network.
-type AddressValidator func(address string) error
+// AddressCanonicalizer validates an address on one network and returns its canonical
+// spelling.
+type AddressCanonicalizer func(address string) (string, error)
 
 // RoutePair is an enabled cross-network route.
 type RoutePair struct {
@@ -34,21 +42,21 @@ type RoutePair struct {
 type StaticCatalog struct {
 	assets     map[kernel.Asset]struct{}
 	routes     map[RoutePair]struct{}
-	validators map[kernel.Network]AddressValidator
+	validators map[kernel.Network]AddressCanonicalizer
 }
 
 // NewStaticCatalog builds a StaticCatalog. Every route endpoint must be an enabled asset
 // and every enabled asset's network must have an address validator, so a misconfiguration
 // fails at start-up and not at the first payment.
-func NewStaticCatalog(assets []kernel.Asset, routes []RoutePair, validators map[kernel.Network]AddressValidator) (*StaticCatalog, error) {
+func NewStaticCatalog(assets []kernel.Asset, routes []RoutePair, validators map[kernel.Network]AddressCanonicalizer) (*StaticCatalog, error) {
 	c := &StaticCatalog{
 		assets:     make(map[kernel.Asset]struct{}, len(assets)),
 		routes:     make(map[RoutePair]struct{}, len(routes)),
-		validators: make(map[kernel.Network]AddressValidator, len(validators)),
+		validators: make(map[kernel.Network]AddressCanonicalizer, len(validators)),
 	}
 	for n, v := range validators {
 		if v == nil {
-			return nil, fmt.Errorf("paymentengine: nil address validator for %s", n)
+			return nil, fmt.Errorf("paymentengine: nil address validator for %s", clip(string(n)))
 		}
 		c.validators[n] = v
 	}
@@ -93,11 +101,22 @@ func (c *StaticCatalog) SupportsRoute(src, dst kernel.Asset) bool {
 	return ok
 }
 
-// ValidateAddress implements Catalog.
-func (c *StaticCatalog) ValidateAddress(n kernel.Network, address string) error {
+// CanonicalAddress implements Catalog.
+func (c *StaticCatalog) CanonicalAddress(n kernel.Network, address string) (string, error) {
 	v, ok := c.validators[n]
 	if !ok {
-		return fmt.Errorf("no address validator for network %q", n)
+		return "", fmt.Errorf("no address validator for network %q", clip(string(n)))
 	}
 	return v(address)
+}
+
+// maxEchoed bounds how much caller-supplied text is copied into an error message.
+const maxEchoed = 64
+
+// clip shortens untrusted text before it is put into an error message.
+func clip(s string) string {
+	if len(s) <= maxEchoed {
+		return s
+	}
+	return s[:maxEchoed] + "..."
 }

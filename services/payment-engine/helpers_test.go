@@ -14,18 +14,20 @@ import (
 // Fake address formats: these are test doubles, not the real Stellar or EVM rules (those
 // belong to the adapters). Stellar fake: "G" + 11 upper-case letters or digits.
 // EVM fake: "0x" + 8 hex digits.
-func fakeStellarAddress(a string) error {
+// The EVM fake is case-insensitive like real hex addresses and canonicalises to lower case.
+func fakeStellarAddress(a string) (string, error) {
 	if len(a) != 12 || a[0] != 'G' || strings.Trim(a[1:], "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
-		return errors.New("not a stellar address")
+		return "", errors.New("not a stellar address")
 	}
-	return nil
+	return a, nil
 }
 
-func fakeEVMAddress(a string) error {
-	if len(a) != 10 || !strings.HasPrefix(a, "0x") || strings.Trim(a[2:], "0123456789abcdef") != "" {
-		return errors.New("not an evm address")
+func fakeEVMAddress(a string) (string, error) {
+	lower := strings.ToLower(a)
+	if len(lower) != 10 || !strings.HasPrefix(lower, "0x") || strings.Trim(lower[2:], "0123456789abcdef") != "" {
+		return "", errors.New("not an evm address")
 	}
-	return nil
+	return lower, nil
 }
 
 const (
@@ -68,7 +70,7 @@ func newFixture(t *testing.T) *fixture {
 	cat, err := NewStaticCatalog(
 		[]kernel.Asset{f.usdc, f.eurc, f.evmUSDC},
 		[]RoutePair{{Source: f.usdc, Destination: f.evmUSDC}},
-		map[kernel.Network]AddressValidator{kernel.StellarTestnet: fakeStellarAddress, evmTestnet: fakeEVMAddress},
+		map[kernel.Network]AddressCanonicalizer{kernel.StellarTestnet: fakeStellarAddress, evmTestnet: fakeEVMAddress},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +104,16 @@ func (f *fixture) terms() Terms {
 		Protocol:    ProtocolContext{Kind: ProtocolDirect},
 		ExpiresAt:   f.clock.Now().Add(time.Hour),
 	}
+}
+
+// evmTerms returns valid single-chain terms on the EVM testnet: 5 EVM USDC between two accounts.
+func (f *fixture) evmTerms() Terms {
+	t := f.terms()
+	t.Payer = AccountRef{Network: evmTestnet, Address: "0x11111111"}
+	t.Payee = AccountRef{Network: evmTestnet, Address: evmTo}
+	t.Amount = f.money(f.evmUSDC, "5")
+	t.Destination = f.evmUSDC
+	return t
 }
 
 // crossTerms returns valid cross-chain terms: Stellar USDC to EVM USDC.
@@ -140,3 +152,20 @@ func (s *memStore) Create(_ context.Context, i Intent) error {
 type failingIDs struct{ err error }
 
 func (g failingIDs) NewID(kernel.Prefix) (kernel.ID, error) { return kernel.ID{}, g.err }
+
+// spyCatalog accepts every address as is and records the longest one it was asked about,
+// so a test can prove the engine bounds untrusted text before a catalog sees it.
+type spyCatalog struct {
+	Catalog
+	mu         sync.Mutex
+	longestNet int
+	longestAdr int
+}
+
+func (c *spyCatalog) CanonicalAddress(n kernel.Network, a string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.longestNet = max(c.longestNet, len(n))
+	c.longestAdr = max(c.longestAdr, len(a))
+	return a, nil
+}
