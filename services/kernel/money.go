@@ -68,6 +68,11 @@ func ParseMoney(asset Asset, s string) (Money, error) {
 			return Money{}, fmt.Errorf("%w: %q is not a plain decimal number", ErrInvalidAmount, s)
 		}
 		if len(frac) > d {
+			if strings.Trim(frac[d:], "0") == "" {
+				// No value would be lost, but one amount must have one spelling.
+				return Money{}, fmt.Errorf("%w: %q has redundant trailing zeros: %s has %d decimals",
+					ErrInvalidAmount, s, asset, d)
+			}
 			return Money{}, fmt.Errorf("%w: %q has %d fractional digits but %s has %d decimals",
 				ErrPrecisionLoss, s, len(frac), asset, d)
 		}
@@ -94,6 +99,10 @@ func ParseMoney(asset Asset, s string) (Money, error) {
 	}
 	return Money{asset: asset, amount: total}, nil
 }
+
+// IsValid reports whether m was built by a constructor. The zero value Money{} has no
+// asset and is not valid: arithmetic and conversion methods refuse it.
+func (m Money) IsValid() bool { return !m.asset.IsZero() }
 
 // Asset returns the asset of m.
 func (m Money) Asset() Asset { return m.asset }
@@ -123,6 +132,9 @@ func (m Money) String() string { return m.Decimal() + " " + m.asset.String() }
 
 // Add returns m + o. It fails if the assets differ or the sum would exceed the maximum.
 func (m Money) Add(o Money) (Money, error) {
+	if !m.IsValid() || !o.IsValid() {
+		return Money{}, fmt.Errorf("%w: zero-value Money", ErrInvalidAsset)
+	}
 	if m.asset != o.asset {
 		return Money{}, fmt.Errorf("%w: %s and %s", ErrAssetMismatch, m.asset, o.asset)
 	}
@@ -135,6 +147,9 @@ func (m Money) Add(o Money) (Money, error) {
 
 // Sub returns m - o. It fails if the assets differ or the result would be negative.
 func (m Money) Sub(o Money) (Money, error) {
+	if !m.IsValid() || !o.IsValid() {
+		return Money{}, fmt.Errorf("%w: zero-value Money", ErrInvalidAsset)
+	}
 	if m.asset != o.asset {
 		return Money{}, fmt.Errorf("%w: %s and %s", ErrAssetMismatch, m.asset, o.asset)
 	}
@@ -146,6 +161,9 @@ func (m Money) Sub(o Money) (Money, error) {
 
 // Cmp compares two amounts of the same asset: -1, 0 or +1.
 func (m Money) Cmp(o Money) (int, error) {
+	if !m.IsValid() || !o.IsValid() {
+		return 0, fmt.Errorf("%w: zero-value Money", ErrInvalidAsset)
+	}
 	if m.asset != o.asset {
 		return 0, fmt.Errorf("%w: %s and %s", ErrAssetMismatch, m.asset, o.asset)
 	}
@@ -175,15 +193,44 @@ func (e *PrecisionLossError) Error() string {
 // Unwrap lets errors.Is(err, ErrPrecisionLoss) match.
 func (e *PrecisionLossError) Unwrap() error { return ErrPrecisionLoss }
 
-// Rescale expresses m in the smallest unit of target without changing its face value,
-// for example 1.0000001 USDC with 7 decimals as a 6-decimal USDC. The caller asserts
-// the two assets are the same economic unit; this function only moves the decimal point.
+// Equivalence is an explicit statement that two assets are the same economic unit
+// written with different precision or on different networks, for example USDC with 7
+// decimals on Stellar and USDC with 6 decimals on an EVM chain. Rescale needs one, so a
+// value can never be relabelled as an unrelated asset by accident: the pairing is
+// created, reviewed and named in one place (an adapter or configuration), not at each
+// call site.
+type Equivalence struct {
+	a, b Asset
+}
+
+// NewEquivalence states that a and b are the same unit at face value.
+func NewEquivalence(a, b Asset) (Equivalence, error) {
+	if a.IsZero() || b.IsZero() {
+		return Equivalence{}, fmt.Errorf("%w: zero asset in equivalence", ErrInvalidAsset)
+	}
+	return Equivalence{a: a, b: b}, nil
+}
+
+// counterpart returns the other side of the pairing for x.
+func (e Equivalence) counterpart(x Asset) (Asset, bool) {
+	switch x {
+	case e.a:
+		return e.b, true
+	case e.b:
+		return e.a, true
+	}
+	return Asset{}, false
+}
+
+// Rescale expresses m in the other side of eq without changing its face value, for
+// example 1.0000001 USDC with 7 decimals as 6-decimal USDC. m's asset must be one side
+// of eq, otherwise it fails with ErrAssetMismatch.
 //
 // It is strict: if the result would drop value (fewer decimals and a non-zero
 // remainder) it fails with a *PrecisionLossError, which matches ErrPrecisionLoss.
 // Use SplitRescale when losing the remainder is an explicit, visible decision.
-func (m Money) Rescale(target Asset) (Money, error) {
-	conv, rem, err := m.SplitRescale(target)
+func (m Money) Rescale(eq Equivalence) (Money, error) {
+	conv, rem, err := m.SplitRescale(eq)
 	if err != nil {
 		return Money{}, err
 	}
@@ -193,13 +240,18 @@ func (m Money) Rescale(target Asset) (Money, error) {
 	return conv, nil
 }
 
-// SplitRescale converts m to target and returns the converted value and the remainder
-// that did not fit, so that nothing disappears: converted * 10^k + remainder == m,
-// where k is the number of decimals removed. The remainder is in m's own asset and is
-// zero when decimals grow or stay equal. Overflow when decimals grow is an error.
-func (m Money) SplitRescale(target Asset) (converted, remainder Money, err error) {
-	if target.IsZero() {
-		return Money{}, Money{}, fmt.Errorf("%w: zero target asset", ErrInvalidAsset)
+// SplitRescale converts m to the other side of eq and returns the converted value and
+// the remainder that did not fit, so that nothing disappears:
+// converted * 10^k + remainder == m, where k is the number of decimals removed. The
+// remainder is in m's own asset and is zero when decimals grow or stay equal. Overflow
+// when decimals grow is an error.
+func (m Money) SplitRescale(eq Equivalence) (converted, remainder Money, err error) {
+	if !m.IsValid() {
+		return Money{}, Money{}, fmt.Errorf("%w: zero-value Money", ErrInvalidAsset)
+	}
+	target, ok := eq.counterpart(m.asset)
+	if !ok {
+		return Money{}, Money{}, fmt.Errorf("%w: %s is not part of the stated equivalence", ErrAssetMismatch, m.asset)
 	}
 	from, to := int(m.asset.decimals), int(target.decimals)
 	zero := Money{asset: m.asset}

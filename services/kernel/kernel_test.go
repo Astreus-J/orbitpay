@@ -18,6 +18,15 @@ func mustAsset(t *testing.T, id string, decimals uint8) Asset {
 	return a
 }
 
+func mustEquivalence(t *testing.T, a, b Asset) Equivalence {
+	t.Helper()
+	e, err := NewEquivalence(a, b)
+	if err != nil {
+		t.Fatalf("NewEquivalence: %v", err)
+	}
+	return e
+}
+
 func mustMoney(t *testing.T, a Asset, s string) Money {
 	t.Helper()
 	m, err := ParseMoney(a, s)
@@ -147,14 +156,24 @@ func TestParseMoney(t *testing.T) {
 			t.Errorf("ParseMoney(whole, %q): err = %v; want ErrInvalidAmount", in, err)
 		}
 	}
-	// Too many fractional digits is a refusal to round, never a rounding.
-	for _, in := range []string{"1.00000001", "0.12345678", "1.0000000000"} {
+	// Extra fractional digits that carry value are a refusal to round, never a rounding.
+	for _, in := range []string{"1.00000001", "0.12345678", "1.00000000000001"} {
 		if _, err := ParseMoney(usdc7, in); !errors.Is(err, ErrPrecisionLoss) {
 			t.Errorf("ParseMoney(%q): err = %v; want ErrPrecisionLoss", in, err)
 		}
 	}
-	if _, err := ParseMoney(whole, "1.0"); !errors.Is(err, ErrPrecisionLoss) {
+	if _, err := ParseMoney(whole, "1.5"); !errors.Is(err, ErrPrecisionLoss) {
 		t.Errorf("0-decimal asset with a fraction: err = %v; want ErrPrecisionLoss", err)
+	}
+	// Extra zeros lose nothing, so this is not a precision loss: it is a non-canonical spelling.
+	for _, in := range []string{"1.00000000", "1.0000000000", "0.00000000"} {
+		_, err := ParseMoney(usdc7, in)
+		if !errors.Is(err, ErrInvalidAmount) || errors.Is(err, ErrPrecisionLoss) {
+			t.Errorf("ParseMoney(%q): err = %v; want ErrInvalidAmount and not ErrPrecisionLoss", in, err)
+		}
+	}
+	if _, err := ParseMoney(whole, "1.0"); !errors.Is(err, ErrInvalidAmount) || errors.Is(err, ErrPrecisionLoss) {
+		t.Errorf("0-decimal asset with .0: err = %v; want ErrInvalidAmount", err)
 	}
 	if _, err := ParseMoney(Asset{}, "1"); !errors.Is(err, ErrInvalidAsset) {
 		t.Errorf("zero asset: err = %v; want ErrInvalidAsset", err)
@@ -206,6 +225,22 @@ func TestAddSubCmp(t *testing.T) {
 	if _, err := one.Cmp(foreign); !errors.Is(err, ErrAssetMismatch) {
 		t.Errorf("cmp across assets: err = %v; want ErrAssetMismatch", err)
 	}
+	var unset Money
+	if unset.IsValid() || !one.IsValid() {
+		t.Error("IsValid wrong")
+	}
+	if _, err := unset.Add(unset); !errors.Is(err, ErrInvalidAsset) {
+		t.Errorf("zero Money + zero Money: err = %v; want ErrInvalidAsset", err)
+	}
+	if _, err := one.Add(unset); !errors.Is(err, ErrInvalidAsset) {
+		t.Errorf("Add with a zero-value operand: err = %v; want ErrInvalidAsset", err)
+	}
+	if _, err := unset.Sub(one); !errors.Is(err, ErrInvalidAsset) {
+		t.Errorf("Sub with a zero-value operand: err = %v; want ErrInvalidAsset", err)
+	}
+	if _, err := one.Cmp(unset); !errors.Is(err, ErrInvalidAsset) {
+		t.Errorf("Cmp with a zero-value operand: err = %v; want ErrInvalidAsset", err)
+	}
 	for _, c := range []struct {
 		a, b Money
 		want int
@@ -224,9 +259,10 @@ func TestRescaleReportsDroppedRemainder(t *testing.T) {
 	usdc7 := mustAsset(t, "USDC", 7)
 	usdc6 := mustAsset(t, "USDC6", 6)
 	m := mustMoney(t, usdc7, "1.0000001")
+	eq := mustEquivalence(t, usdc7, usdc6)
 
 	// Strict conversion refuses and says what would have been dropped.
-	_, err := m.Rescale(usdc6)
+	_, err := m.Rescale(eq)
 	if !errors.Is(err, ErrPrecisionLoss) {
 		t.Fatalf("Rescale err = %v; want ErrPrecisionLoss", err)
 	}
@@ -245,23 +281,62 @@ func TestRescaleReportsDroppedRemainder(t *testing.T) {
 	}
 
 	// The explicit split returns both parts; nothing is hidden.
-	conv, rem, err := m.SplitRescale(usdc6)
+	conv, rem, err := m.SplitRescale(eq)
 	if err != nil || conv.Amount() != 1_000_000 || rem.Amount() != 1 {
 		t.Errorf("SplitRescale = %v, %v, %v", conv, rem, err)
 	}
 
 	// An exact value converts strictly.
 	exact := mustMoney(t, usdc7, "1.0000000")
-	if got, err := exact.Rescale(usdc6); err != nil || got.Decimal() != "1.000000" {
+	if got, err := exact.Rescale(eq); err != nil || got.Decimal() != "1.000000" {
 		t.Errorf("exact Rescale = %v, %v", got, err)
 	}
 	// Converting up is lossless and reversible.
-	up, err := mustMoney(t, usdc6, "2.5").Rescale(usdc7)
+	up, err := mustMoney(t, usdc6, "2.5").Rescale(eq)
 	if err != nil || up.Decimal() != "2.5000000" {
 		t.Errorf("up = %v, %v", up, err)
 	}
-	if _, err := mustMoney(t, usdc6, "1").Rescale(Asset{}); !errors.Is(err, ErrInvalidAsset) {
-		t.Errorf("zero target: err = %v; want ErrInvalidAsset", err)
+}
+
+// A value cannot be relabelled as an unrelated asset: Rescale needs an explicit
+// Equivalence that names the asset being converted.
+func TestRescaleRequiresAnEquivalenceThatNamesTheAsset(t *testing.T) {
+	usdc7 := mustAsset(t, "USDC", 7)
+	usdc6 := mustAsset(t, "USDC6", 6)
+	eurc6 := mustAsset(t, "EURC", 6)
+	usdcToEurc := mustEquivalence(t, usdc7, eurc6)
+	m := mustMoney(t, usdc7, "1.5")
+
+	// The pairing is symmetric, and a value converts to the side it is not on.
+	got, err := m.Rescale(usdcToEurc)
+	if err != nil || got.Asset() != eurc6 || got.Decimal() != "1.500000" {
+		t.Errorf("Rescale across the stated pairing = %v, %v", got, err)
+	}
+	back, err := got.Rescale(usdcToEurc)
+	if err != nil || back != m {
+		t.Errorf("Rescale back = %v, %v; want %v", back, err, m)
+	}
+
+	// An equivalence between other assets does not apply to m.
+	other := mustEquivalence(t, usdc6, eurc6)
+	if _, err := m.Rescale(other); !errors.Is(err, ErrAssetMismatch) {
+		t.Errorf("Rescale with an unrelated equivalence: err = %v; want ErrAssetMismatch", err)
+	}
+	if _, _, err := m.SplitRescale(other); !errors.Is(err, ErrAssetMismatch) {
+		t.Errorf("SplitRescale with an unrelated equivalence: err = %v; want ErrAssetMismatch", err)
+	}
+	// The zero Equivalence and the zero Money are refused.
+	if _, err := m.Rescale(Equivalence{}); !errors.Is(err, ErrAssetMismatch) {
+		t.Errorf("Rescale with the zero Equivalence: err = %v; want ErrAssetMismatch", err)
+	}
+	if _, err := (Money{}).Rescale(Equivalence{}); !errors.Is(err, ErrInvalidAsset) {
+		t.Errorf("zero Money Rescale: err = %v; want ErrInvalidAsset", err)
+	}
+	if _, err := NewEquivalence(Asset{}, usdc7); !errors.Is(err, ErrInvalidAsset) {
+		t.Errorf("NewEquivalence with a zero asset: err = %v; want ErrInvalidAsset", err)
+	}
+	if _, err := NewEquivalence(usdc7, Asset{}); !errors.Is(err, ErrInvalidAsset) {
+		t.Errorf("NewEquivalence with a zero asset: err = %v; want ErrInvalidAsset", err)
 	}
 }
 
@@ -269,11 +344,12 @@ func TestRescaleUpOverflows(t *testing.T) {
 	low := mustAsset(t, "X", 0)
 	high := mustAsset(t, "Y", 18)
 	m, _ := NewMoney(low, 10)
-	if _, err := m.Rescale(high); !errors.Is(err, ErrInvalidAmount) {
+	eq := mustEquivalence(t, low, high)
+	if _, err := m.Rescale(eq); !errors.Is(err, ErrInvalidAmount) {
 		t.Errorf("10 -> 18 decimals: err = %v; want ErrInvalidAmount (overflow)", err)
 	}
 	small, _ := NewMoney(low, 9)
-	if got, err := small.Rescale(high); err != nil || got.Amount() != 9_000_000_000_000_000_000 {
+	if got, err := small.Rescale(eq); err != nil || got.Amount() != 9_000_000_000_000_000_000 {
 		t.Errorf("9 -> 18 decimals = %v, %v", got, err)
 	}
 }
@@ -319,7 +395,8 @@ func TestPropertySplitRescaleLosesNothing(t *testing.T) {
 		src, _ := NewAsset(StellarTestnet, "S", fd)
 		dst, _ := NewAsset(StellarTestnet, "D", td)
 		m, _ := NewMoney(src, amount)
-		conv, rem, err := m.SplitRescale(dst)
+		eq, _ := NewEquivalence(src, dst)
+		conv, rem, err := m.SplitRescale(eq)
 		if td > fd {
 			// Growing decimals is either exact or an overflow error, never a silent change.
 			if err != nil {
@@ -346,8 +423,9 @@ func TestPropertyStrictRescaleEqualsSplitWhenExact(t *testing.T) {
 		src, _ := NewAsset(StellarTestnet, "S", fd)
 		dst, _ := NewAsset(StellarTestnet, "D", td)
 		m, _ := NewMoney(src, amount)
-		strict, serr := m.Rescale(dst)
-		conv, rem, perr := m.SplitRescale(dst)
+		eq, _ := NewEquivalence(src, dst)
+		strict, serr := m.Rescale(eq)
+		conv, rem, perr := m.SplitRescale(eq)
 		switch {
 		case perr != nil:
 			return errors.Is(serr, ErrInvalidAmount)
@@ -473,8 +551,16 @@ func TestParseIDRefusesWrongKindAndMalformed(t *testing.T) {
 	if _, err := ParseID("BAD", good.String()); !errors.Is(err, ErrInvalidID) {
 		t.Errorf("invalid wanted prefix: err = %v; want ErrInvalidID", err)
 	}
-	if ID("nounderscore").Prefix() != "" {
-		t.Error("an id without a prefix must report an empty prefix")
+	var zero ID
+	if !zero.IsZero() || zero.Prefix() != "" || zero.String() != "" {
+		t.Error("the zero ID must be zero, with no prefix and no text")
+	}
+	if good.IsZero() {
+		t.Error("a parsed ID must not be zero")
+	}
+	// A failed parse never returns a usable ID.
+	if id, err := ParseID(PrefixPaymentIntent, "pi_nope"); err == nil || !id.IsZero() {
+		t.Errorf("ParseID of garbage = %v, %v; want the zero ID and an error", id, err)
 	}
 }
 

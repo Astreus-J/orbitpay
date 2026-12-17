@@ -16,8 +16,10 @@ var ErrInvalidID = errors.New("kernel: invalid id")
 // mistaken for a payment intent ID. Prefixes are 2 to 5 lowercase letters.
 type Prefix string
 
-// Prefixes of the entities in docs/architecture/domain-model.md that exist so far.
-// Add a prefix in the same change that adds its entity.
+// Prefixes reserved for entities of docs/architecture/domain-model.md. The entity types
+// themselves arrive with their issues (Agent and PaymentIntent with EPIC-02); the prefix
+// is fixed here first so the ID format is settled before any table uses it. Add a prefix
+// in the change that introduces its entity.
 const (
 	PrefixAgent         Prefix = "agt"
 	PrefixPaymentIntent Prefix = "pi"
@@ -30,43 +32,52 @@ func (p Prefix) valid() bool {
 
 // ID is an opaque, prefixed identifier: "<prefix>_<26 lowercase base32 characters>",
 // for example "pi_mfrggzdfmz2gk4tfonuxg5dpna". The 26 characters carry 128 bits.
-type ID string
+//
+// ID is a struct with no exported fields, so the only ways to get one are ParseID and an
+// IDGenerator: a value that exists is well formed and of a known kind. The zero ID is
+// not valid and reports IsZero.
+type ID struct {
+	s string
+}
 
 // idEncoding is lowercase RFC 4648 base32 without padding: 16 bytes make 26 characters.
 var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 const idBodyLen = 26
 
-// Prefix returns the prefix of the ID, or "" if the ID has none.
+// Prefix returns the prefix of the ID, or "" for the zero ID.
 func (id ID) Prefix() Prefix {
-	for i := 0; i < len(id); i++ {
-		if id[i] == '_' {
-			return Prefix(id[:i])
+	for i := 0; i < len(id.s); i++ {
+		if id.s[i] == '_' {
+			return Prefix(id.s[:i])
 		}
 	}
 	return ""
 }
 
+// IsZero reports whether id is the zero value, which is not a valid ID.
+func (id ID) IsZero() bool { return id.s == "" }
+
 // String returns the ID as text.
-func (id ID) String() string { return string(id) }
+func (id ID) String() string { return id.s }
 
 // ParseID validates s as an ID of the wanted kind. A well-formed ID of another kind is
 // refused, so handlers cannot be fed the wrong entity's ID by accident.
 func ParseID(want Prefix, s string) (ID, error) {
 	if !want.valid() {
-		return "", fmt.Errorf("%w: invalid prefix %q", ErrInvalidID, want)
+		return ID{}, fmt.Errorf("%w: invalid prefix %q", ErrInvalidID, want)
 	}
 	if len(s) != len(want)+1+idBodyLen || s[:len(want)] != string(want) || s[len(want)] != '_' {
-		return "", fmt.Errorf("%w: %q is not a %s id", ErrInvalidID, s, want)
+		return ID{}, fmt.Errorf("%w: %q is not a %s id", ErrInvalidID, s, want)
 	}
 	body := s[len(want)+1:]
 	raw, err := idEncoding.DecodeString(body)
 	// Re-encoding must give the same text: that rejects non-canonical trailing bits, so
 	// one identifier has exactly one spelling.
 	if err != nil || !onlyBytes(body, isBase32Byte) || idEncoding.EncodeToString(raw) != body {
-		return "", fmt.Errorf("%w: %q has a malformed body", ErrInvalidID, s)
+		return ID{}, fmt.Errorf("%w: %q has a malformed body", ErrInvalidID, s)
 	}
-	return ID(s), nil
+	return ID{s: s}, nil
 }
 
 func isBase32Byte(c byte) bool {
@@ -74,7 +85,7 @@ func isBase32Byte(c byte) bool {
 }
 
 func formatID(p Prefix, raw [16]byte) ID {
-	return ID(string(p) + "_" + idEncoding.EncodeToString(raw[:]))
+	return ID{s: string(p) + "_" + idEncoding.EncodeToString(raw[:])}
 }
 
 // IDGenerator creates new IDs. Domain code receives one instead of calling a random
@@ -89,11 +100,11 @@ type RandomIDs struct{}
 // NewID returns a new random ID with the given prefix.
 func (RandomIDs) NewID(p Prefix) (ID, error) {
 	if !p.valid() {
-		return "", fmt.Errorf("%w: invalid prefix %q", ErrInvalidID, p)
+		return ID{}, fmt.Errorf("%w: invalid prefix %q", ErrInvalidID, p)
 	}
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("kernel: random source failed: %w", err)
+		return ID{}, fmt.Errorf("kernel: random source failed: %w", err)
 	}
 	return formatID(p, raw), nil
 }
@@ -109,7 +120,7 @@ type SequentialIDs struct {
 // NewID returns the next ID in sequence.
 func (g *SequentialIDs) NewID(p Prefix) (ID, error) {
 	if !p.valid() {
-		return "", fmt.Errorf("%w: invalid prefix %q", ErrInvalidID, p)
+		return ID{}, fmt.Errorf("%w: invalid prefix %q", ErrInvalidID, p)
 	}
 	g.mu.Lock()
 	g.n++

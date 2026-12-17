@@ -12,9 +12,14 @@ type Clock interface {
 }
 
 // SystemClock reads the real clock. It always returns UTC.
+//
+// The returned time is wall-clock time only: converting to UTC drops Go's monotonic
+// reading, so the difference between two readings follows the wall clock and can jump
+// if the system time is stepped. Compare absolute instants (an expiry time against
+// Now), and do not use SystemClock to measure elapsed durations.
 type SystemClock struct{}
 
-// Now returns the current time in UTC.
+// Now returns the current time in UTC, without a monotonic reading.
 func (SystemClock) Now() time.Time { return time.Now().UTC() }
 
 // FakeClock is a manually driven Clock for tests. It is safe for concurrent use.
