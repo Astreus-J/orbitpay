@@ -8,7 +8,7 @@ Status: conventions are **Accepted** in [ADR-0014](../decisions/0014-api-style-a
 - **Versioning** in the path (`/v1`). Within a major version changes are additive. A breaking change ships as `/v2` with an announced deprecation window for `/v1`. `GET /v1/meta` reports the API version.
 - **Errors** are RFC 9457 `application/problem+json` everywhere, including 404 and 405. Fields: `type` (a stable URN such as `urn:orbitpay:problem:not-found`), `title`, `status`, `detail`, `request_id`. Clients branch on `type`, not on `detail`.
 - **Request IDs.** Every response carries `X-Request-Id`. A well-formed inbound value is propagated; anything else is replaced, so clients cannot inject into logs.
-- **Idempotency.** Mutating payment calls require an `Idempotency-Key` header. Same key and same body returns the original result; same key and a different body is a `409`. Keys are scoped per agent.
+- **Idempotency.** Mutating payment calls require an `Idempotency-Key` header. Same key and same body returns the original result; same key and a different body is a `409` (`urn:orbitpay:problem:idempotency-key-reused`). Keys are scoped per agent. The rule is implemented in the payment engine ([domain model](domain-model.md#idempotency-implemented)); the endpoint that exposes it is E02-07.
 - **Pagination.** Cursor-based, `limit` capped, stable ordering.
 - **Money** is a string integer in the smallest unit plus asset and decimals. Never a JSON float.
 - **Time** is RFC 3339 UTC.
