@@ -26,7 +26,7 @@ Not yet verified by execution: a payment through OrbitPay's chosen client on tes
 ## Alternatives considered
 
 - **JavaScript Stellar SDK in a sidecar.** Best coverage, adds a runtime. Not needed for the backend's read/verify role.
-- **Horizon-centric integration.** Rejected as the default for Soroban flows pending the spike; kept for classic reads if needed. Its long-term status relative to RPC is to be checked in the spike.
+- **Horizon-centric integration.** Not adopted. The spike read sequences, balances, contract entries and transactions through the RPC alone, and simulation is an RPC method. It remains a candidate only as a second source for transactions older than the RPC's retention (about 7 days), behind the same read path.
 - **Run our own RPC node.** Operational burden for no MVP value; use public testnet RPC.
 - **Mainnet from the start.** Contradicts testnet-first safety and the hackathon scope.
 

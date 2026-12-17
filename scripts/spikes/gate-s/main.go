@@ -35,7 +35,8 @@ import (
 const (
 	rpcURL      = "https://soroban-testnet.stellar.org"
 	friendbot   = "https://friendbot.stellar.org"
-	passphrase  = network.TestNetworkPassphrase // the one network this program may touch
+	horizon     = "https://horizon-testnet.stellar.org" // only to cross-check what the RPC says
+	passphrase  = network.TestNetworkPassphrase         // the one network this program may touch
 	testnetUSDC = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
 	// testnetUSDCIssuer is the issuer that the contract's own metadata names (see usdc.instance).
 	testnetUSDCIssuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
@@ -206,7 +207,7 @@ func classicPayment(ctx context.Context, c *rpcclient.Client, payer, payee *keyp
 	if err != nil {
 		return err
 	}
-	if err := submitAndVerify(ctx, c, "classic", signedXDR, hash, payer.Address(), payee.Address(), amountStroops(amount)); err != nil {
+	if err := submitAndVerify(ctx, c, "classic", signedXDR, hash, intent{source: payer.Address(), dest: payee.Address(), amount: amountStroops(amount)}); err != nil {
 		return err
 	}
 	// What the node says to a second submission of the same envelope, and to a hash it has never seen.
@@ -228,6 +229,7 @@ func sacTransfer(ctx context.Context, c *rpcclient.Client, payer, payee *keypair
 		return err
 	}
 	const amount = 5 * stroops
+	cid := xdr.ContractId(id)
 	op := &txnbuild.InvokeHostFunction{
 		HostFunction: xdr.HostFunction{
 			Type: xdr.HostFunctionTypeHostFunctionTypeInvokeContract,
@@ -303,12 +305,12 @@ func sacTransfer(ctx context.Context, c *rpcclient.Client, payer, payee *keypair
 		return err
 	}
 	step("sac.prepared", map[string]any{"hash": hash, "fee": tx.BaseFee()})
-	return submitAndVerify(ctx, c, "sac", signedXDR, hash, payer.Address(), payee.Address(), amount)
+	return submitAndVerify(ctx, c, "sac", signedXDR, hash, intent{source: payer.Address(), dest: payee.Address(), amount: amount, contract: &cid})
 }
 
 // submitAndVerify sends a signed envelope, polls for it, reads it back by hash and checks that what
 // is on the chain is what was meant: the source, a payment (or transfer) to the payee of the amount.
-func submitAndVerify(ctx context.Context, c *rpcclient.Client, label, signedXDR, hash, source, dest string, amount int64) error {
+func submitAndVerify(ctx context.Context, c *rpcclient.Client, label, signedXDR, hash string, want intent) error {
 	t0 := time.Now()
 	send, err := c.SendTransaction(ctx, protocol.SendTransactionRequest{Transaction: signedXDR})
 	if err != nil {
@@ -333,7 +335,7 @@ func submitAndVerify(ctx context.Context, c *rpcclient.Client, label, signedXDR,
 	if err := xdr.SafeUnmarshalBase64(got.EnvelopeXDR, &env); err != nil {
 		return err
 	}
-	match, why := matches(env, source, dest, amount)
+	match, why := matches(env, want)
 	step(label+".readback", map[string]any{
 		"status": got.Status, "ledger": got.Ledger, "ledgerCloseTime": got.LedgerCloseTime, "hash": got.TransactionHash,
 		"applicationOrder": got.ApplicationOrder, "latestLedger": got.LatestLedger, "matchesIntent": match, "mismatch": why,
@@ -342,46 +344,51 @@ func submitAndVerify(ctx context.Context, c *rpcclient.Client, label, signedXDR,
 	if got.Status != protocol.TransactionStatusSuccess || !match {
 		return fmt.Errorf("%s: status %s, matches intent %v (%s)", label, got.Status, match, why)
 	}
-	return nil
+	return crossCheck(ctx, label, hash, got.Ledger)
 }
 
-// matches reads the operation out of the on-chain envelope and compares it with the intent.
-func matches(env xdr.TransactionEnvelope, source, dest string, amount int64) (bool, string) {
-	tx := env.V1.Tx
-	if tx.SourceAccount.ToAccountId().Address() != source {
-		return false, "source"
+// crossCheck asks Horizon, a second and independent service, about the same hash. It is used here
+// only to check the RPC's answer; the payment path itself never calls Horizon.
+func crossCheck(ctx context.Context, label, hash string, ledger uint32) error {
+	var last string
+	for range 6 { // Horizon ingests a moment after the RPC
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, horizon+"/transactions/"+url.PathEscape(hash), nil)
+		if err != nil {
+			return err
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return fmt.Errorf("%s horizon: %w", label, err)
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			last = "not ingested yet"
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(2 * time.Second):
+			}
+			continue
+		}
+		var tx struct {
+			Hash       string `json:"hash"`
+			Ledger     uint32 `json:"ledger"`
+			Successful bool   `json:"successful"`
+			Fee        string `json:"fee_charged"`
+			Ops        int    `json:"operation_count"`
+		}
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &tx) != nil {
+			return fmt.Errorf("%s horizon: %s", label, resp.Status)
+		}
+		ok := tx.Hash == hash && tx.Ledger == ledger && tx.Successful && tx.Ops == 1
+		step(label+".horizon", map[string]any{"ledger": tx.Ledger, "successful": tx.Successful, "feeCharged": tx.Fee, "operations": tx.Ops, "agreesWithRPC": ok})
+		if !ok {
+			return fmt.Errorf("%s: Horizon disagrees with the RPC", label)
+		}
+		return nil
 	}
-	if len(tx.Operations) != 1 {
-		return false, "operation count"
-	}
-	switch body := tx.Operations[0].Body; body.Type {
-	case xdr.OperationTypePayment:
-		p := body.MustPaymentOp()
-		if p.Destination.ToAccountId().Address() != dest {
-			return false, "destination"
-		}
-		if p.Asset.Type != xdr.AssetTypeAssetTypeNative {
-			return false, "asset"
-		}
-		if int64(p.Amount) != amount {
-			return false, "amount"
-		}
-		return true, ""
-	case xdr.OperationTypeInvokeHostFunction:
-		args := body.MustInvokeHostFunctionOp().HostFunction.MustInvokeContract()
-		if string(args.FunctionName) != "transfer" || len(args.Args) != 3 {
-			return false, "function"
-		}
-		if args.Args[0].MustAddress().AccountId.Address() != source || args.Args[1].MustAddress().AccountId.Address() != dest {
-			return false, "from/to"
-		}
-		lo := args.Args[2].MustI128()
-		if lo.Hi != 0 || int64(lo.Lo) != amount { //nolint:gosec // the spike moves a few lumens; no value comes near 2^63
-			return false, "amount"
-		}
-		return true, ""
-	}
-	return false, "operation type"
+	return fmt.Errorf("%s: Horizon never showed %s (%s)", label, hash, last)
 }
 
 // usdcRead looks at the USDC contract published for testnet: it reads the contract's instance, then
