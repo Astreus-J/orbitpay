@@ -125,13 +125,15 @@ const hashVersion = "orbitpay.audit.v1"
 //
 //	orbitpay.audit.v1, previous hash, intent id, type, actor, from, to, reason, time
 //
-// where the time is RFC 3339 in UTC with trailing zeros of the fraction removed. No field
+// where the time is truncated to the microsecond and written as RFC 3339 in UTC with the
+// trailing zeros of the fraction removed ("2026-12-17T12:00:00Z", "2026-12-17T12:00:00.5Z",
+// "2026-12-17T12:00:00.123456Z"; Go's time.RFC3339Nano). No field
 // can contain a newline (each is a closed code or an id), so the encoding is unambiguous.
 // Changing an event, or removing one from the middle, changes every hash after it.
 func (e AuditEvent) Hash(prev string) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		hashVersion, prev, e.IntentID.String(), e.Type, e.Actor.String(),
-		string(e.From), string(e.To), e.Reason, e.OccurredAt.UTC().Format(time.RFC3339Nano),
+		string(e.From), string(e.To), e.Reason, e.OccurredAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano),
 	}, "\n")))
 	return hex.EncodeToString(sum[:])
 }

@@ -92,6 +92,7 @@ func newTestDB(t *testing.T) *testDB {
 
 	boot := pool(t, ctx, user, password, "postgres", 1)
 	defer boot.Close()
+	dropStaleScratchDatabases(ctx, t, boot)
 	suffix := randomHex(t, 6)
 	name := "orbitpay_it_" + suffix
 	login := "orbitpay_it_" + suffix
@@ -156,4 +157,41 @@ func applyMigrations(t *testing.T, ctx context.Context, p *pgxpool.Pool) {
 	}
 }
 
+// queryOne runs a query on the admin pool and scans one row.
+func (d *testDB) queryOne(t *testing.T, query string, args []any, dest ...any) {
+	t.Helper()
+	if err := d.admin.QueryRow(context.Background(), query, args...).Scan(dest...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
 var _ = pgx.ErrNoRows
+
+// dropStaleScratchDatabases removes scratch databases and roles that an earlier run left
+// behind because it was killed before its cleanup. Only names made by this file, and only
+// older than an hour, so a run in progress is never touched.
+func dropStaleScratchDatabases(ctx context.Context, t *testing.T, boot *pgxpool.Pool) {
+	t.Helper()
+	rows, err := boot.Query(ctx, `
+		SELECT d.datname FROM pg_database d
+		WHERE d.datname ~ '^orbitpay_it_[0-9a-f]{12}$'
+		  AND (pg_stat_file('base/' || d.oid || '/PG_VERSION', true)).modification < now() - interval '1 hour'`)
+	if err != nil {
+		t.Logf("not cleaning stale scratch databases: %v", err) // needs a superuser or pg_read_server_files
+		return
+	}
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return
+		}
+		names = append(names, n)
+	}
+	rows.Close()
+	for _, n := range names {
+		_, _ = boot.Exec(ctx, "DROP DATABASE IF EXISTS "+n+" WITH (FORCE)")
+		_, _ = boot.Exec(ctx, "DROP ROLE IF EXISTS "+n)
+	}
+}

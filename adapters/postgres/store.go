@@ -35,7 +35,10 @@ func NewStore(pool *pgxpool.Pool, clock kernel.Clock) (*Store, error) {
 }
 
 // Constraint names the store maps to the engine's errors (db/migrations/00002).
-const intentsPrimaryKey = "core_payment_intents_pkey"
+const (
+	intentsPrimaryKey = "core_payment_intents_pkey"
+	stateGuard        = "core_payment_intents_guard_state"
+)
 
 // Create stores a new intent and its creation event in one transaction.
 func (s *Store) Create(ctx context.Context, i paymentengine.Intent) error {
@@ -104,6 +107,13 @@ func (s *Store) Transition(ctx context.Context, prev paymentengine.Intent, to li
 			`UPDATE core_payment_intents SET state = $3, updated_at = $4 WHERE id = $1 AND state = $2`,
 			prev.ID().String(), string(prev.State()), string(next.State()), next.UpdatedAt())
 		if err != nil {
+			// The lifecycle check above uses the route of the intent the caller holds. If it
+			// differs from the stored one, the database's own state guard is what refuses.
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.ConstraintName == stateGuard {
+				return fmt.Errorf("%w: %s -> %s refused by the database (the stored route differs from the intent given)",
+					lifecycle.ErrIllegalTransition, prev.State(), next.State())
+			}
 			return err
 		}
 		if tag.RowsAffected() == 0 {
@@ -152,24 +162,34 @@ func appendEvent(ctx context.Context, tx pgx.Tx, ev paymentengine.AuditEvent) er
 	return err
 }
 
-// inTx runs fn in a transaction: committed if fn returns nil, rolled back otherwise.
-func (s *Store) inTx(ctx context.Context, fn func(pgx.Tx) error) (err error) {
+// rollbackTimeout bounds the rollback of an abandoned transaction, which runs even when the
+// caller's context is already cancelled.
+const rollbackTimeout = 5 * time.Second
+
+// inTx runs fn in a transaction: committed if fn returns nil, rolled back otherwise, also when
+// fn panics (the panic continues after the rollback).
+func (s *Store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("postgres: begin: %w", err)
 	}
+	committed := false
 	defer func() {
-		if err != nil {
-			// The original error matters; a failed rollback of an aborted transaction adds nothing.
-			_ = tx.Rollback(context.WithoutCancel(ctx))
+		if committed {
+			return
 		}
+		// The original error matters; a failed rollback of an aborted transaction adds nothing.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+		defer cancel()
+		_ = tx.Rollback(rctx)
 	}()
-	if err = fn(tx); err != nil {
+	if err := fn(tx); err != nil {
 		return err
 	}
-	if err = tx.Commit(ctx); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("postgres: commit (the outcome may be unknown): %w", err)
 	}
+	committed = true
 	return nil
 }
 

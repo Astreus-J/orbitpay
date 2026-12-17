@@ -13,6 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/Astreus-J/orbitpay/services/kernel"
 	paymentengine "github.com/Astreus-J/orbitpay/services/payment-engine"
 	"github.com/Astreus-J/orbitpay/services/payment-engine/lifecycle"
@@ -559,5 +561,143 @@ func TestNewStoreNeedsItsDependencies(t *testing.T) {
 	e := newEnv(t)
 	if _, err := NewStore(e.db.api, nil); err == nil {
 		t.Error("nil clock must fail")
+	}
+}
+
+// Several callers create the same intent at once: one stores it, the others see ErrIntentExists
+// (not a raw duplicate-key error), and there is one intent and one creation event.
+func TestConcurrentCreateOfTheSameIntentExactlyOneWins(t *testing.T) {
+	e := newEnv(t)
+	id, _ := kernel.RandomIDs{}.NewID(kernel.PrefixPaymentIntent)
+	i, err := paymentengine.NewIntent(id, e.terms(), e.clock.Now(), e.rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const callers = 16
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for n := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[n] = e.store.Create(context.Background(), i)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	wins := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			wins++
+		case !errors.Is(err, paymentengine.ErrIntentExists):
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("%d creators won; want 1", wins)
+	}
+	rows := e.audit(t, id)
+	if len(rows) != 1 {
+		t.Fatalf("%d events; want 1", len(rows))
+	}
+	e.requireChain(t, id, rows)
+}
+
+func TestCreateRefusesAnIntentThatIsNotNew(t *testing.T) {
+	e := newEnv(t)
+	id, _ := kernel.RandomIDs{}.NewID(kernel.PrefixPaymentIntent)
+	i, err := paymentengine.NewIntent(id, e.terms(), e.clock.Now(), e.rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := i.Transition(lifecycle.Authorized, e.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.Create(context.Background(), moved); err == nil {
+		t.Error("Create of an AUTHORIZED intent must fail: an intent is created in REQUESTED")
+	}
+	if err := e.store.Create(context.Background(), paymentengine.Intent{}); err == nil {
+		t.Error("Create of the zero intent must fail")
+	}
+	if _, err := e.store.Get(context.Background(), id); !errors.Is(err, paymentengine.ErrIntentNotFound) {
+		t.Errorf("the refused intent was stored: err = %v", err)
+	}
+}
+
+// A row this code could never have written (here: the database's expiry check dropped, then an
+// expiry equal to the creation time) is reported as corrupt, not returned as an intent.
+func TestGetOfAnUnreadableRowIsReportedCorrupt(t *testing.T) {
+	e := newEnv(t)
+	i := e.created(t, e.terms())
+	ctx := context.Background()
+	if _, err := e.db.admin.Exec(ctx, `ALTER TABLE core_payment_intents DROP CONSTRAINT core_payment_intents_expires_after_creation`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.admin.Exec(ctx, `UPDATE core_payment_intents SET expires_at = created_at WHERE id = $1`, i.ID().String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Get(ctx, i.ID()); !errors.Is(err, paymentengine.ErrCorruptIntent) {
+		t.Errorf("err = %v; want ErrCorruptIntent", err)
+	}
+}
+
+// The route the caller holds decides the Go check; if it differs from the stored one, the
+// database's state guard refuses and the store reports an illegal transition, not a raw error.
+func TestMoveWithTheWrongRouteIsRefusedAsIllegal(t *testing.T) {
+	e := newEnv(t)
+	cur := e.created(t, e.crossTerms())
+	for _, to := range []lifecycle.State{lifecycle.Authorized, lifecycle.Submitted, lifecycle.SourceChainConfirmed} {
+		var err error
+		if cur, err = e.store.Transition(context.Background(), cur, to, e.system, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The same intent as a single-chain one: SOURCE_CHAIN_CONFIRMED -> VERIFIED is legal there.
+	single := e.terms()
+	forged, err := paymentengine.RestoreIntent(paymentengine.StoredIntent{ID: cur.ID(), Terms: single,
+		State: cur.State(), CreatedAt: cur.CreatedAt(), UpdatedAt: cur.UpdatedAt()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forged.Route() != lifecycle.SingleChain {
+		t.Fatalf("the forged intent has route %s", forged.Route())
+	}
+	_, err = e.store.Transition(context.Background(), forged, lifecycle.Verified, e.system, "")
+	if !errors.Is(err, lifecycle.ErrIllegalTransition) {
+		t.Fatalf("err = %v; want lifecycle.ErrIllegalTransition", err)
+	}
+	if got := e.mustGet(t, cur.ID()); got.State() != lifecycle.SourceChainConfirmed || len(e.audit(t, cur.ID())) != 4 {
+		t.Errorf("state %s, %d events: nothing may have been written", got.State(), len(e.audit(t, cur.ID())))
+	}
+}
+
+// A panic inside a transaction rolls it back (the panic continues): the transaction's lock is
+// released and nothing it wrote survives, rather than the connection going back to the pool
+// still inside the transaction.
+func TestPanicInATransactionRollsItBack(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	const lockKey = 4710
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was swallowed")
+			}
+		}()
+		_ = e.store.inTx(ctx, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, lockKey); err != nil {
+				return err
+			}
+			panic("boom")
+		})
+	}()
+	var got bool
+	e.db.queryOne(t, `SELECT pg_try_advisory_lock($1)`, []any{lockKey}, &got)
+	if !got {
+		t.Error("the transaction that panicked still holds its lock: it was not rolled back")
 	}
 }

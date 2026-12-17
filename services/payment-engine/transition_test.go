@@ -93,6 +93,30 @@ func TestIntentTimesAreMicroseconds(t *testing.T) {
 	}
 }
 
+// An expiry that is later than now only by less than a microsecond would be stored equal to the
+// creation time, which the database refuses and RestoreIntent calls corrupt: it is refused up
+// front, and the next representable expiry is accepted and survives a restore.
+func TestSubMicrosecondExpiryIsRefusedAndTheNextOneRestores(t *testing.T) {
+	f := newFixture(t)
+	now := time.Date(2026, 12, 17, 12, 0, 0, 500, time.UTC) // .0000005
+	id, _ := (&kernel.SequentialIDs{}).NewID(kernel.PrefixPaymentIntent)
+
+	terms := f.terms()
+	terms.ExpiresAt = now.Add(300 * time.Nanosecond) // .0000008: both read .000000
+	if _, err := NewIntent(id, terms, now, f.rules); !errors.Is(err, ErrInvalidExpiry) {
+		t.Fatalf("err = %v; want ErrInvalidExpiry", err)
+	}
+	terms.ExpiresAt = now.Add(1500 * time.Nanosecond) // .000002
+	i, err := NewIntent(id, terms, now, f.rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreIntent(StoredIntent{ID: i.ID(), Terms: Terms{AgentID: i.AgentID(), Payer: i.Payer(), Payee: i.Payee(), Amount: i.Amount(),
+		Destination: i.Destination(), Protocol: i.Protocol(), ExpiresAt: i.ExpiresAt()}, State: i.State(), CreatedAt: i.CreatedAt(), UpdatedAt: i.UpdatedAt()}); err != nil {
+		t.Errorf("an accepted intent must restore: %v", err)
+	}
+}
+
 func TestMemStoreTransitionIsACompareAndSet(t *testing.T) {
 	f := newFixture(t)
 	store := newMemStore()
@@ -228,6 +252,13 @@ func TestAuditHashVectors(t *testing.T) {
 		if h == base {
 			t.Errorf("changing the %s did not change the hash", name)
 		}
+	}
+	// The hash sees the microsecond the database keeps, not the nanoseconds a caller may hold,
+	// and the time is written without trailing zeros.
+	nanos := moved
+	nanos.OccurredAt = moved.OccurredAt.Add(789 * time.Nanosecond)
+	if nanos.Hash(GenesisHash) != base {
+		t.Error("nanoseconds below the microsecond changed the hash")
 	}
 	if len(base) != 64 {
 		t.Errorf("hash length = %d", len(base))

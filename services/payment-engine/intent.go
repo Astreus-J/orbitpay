@@ -142,7 +142,9 @@ func (t Terms) normalize(now time.Time, r Rules) (Terms, error) {
 	switch {
 	case t.ExpiresAt.IsZero():
 		add("expires_at", fmt.Errorf("%w: required", ErrInvalidExpiry))
-	case !t.ExpiresAt.After(now):
+	// Compared at the precision the intent is stored with: an expiry that is later than now
+	// only by less than a microsecond would read back as equal to the creation time.
+	case !t.ExpiresAt.Truncate(timePrecision).After(now.Truncate(timePrecision)):
 		add("expires_at", fmt.Errorf("%w: must be in the future", ErrInvalidExpiry))
 	case t.ExpiresAt.After(now.Add(r.MaxExpiry)):
 		add("expires_at", fmt.Errorf("%w: more than %s ahead", ErrInvalidExpiry, r.MaxExpiry))
