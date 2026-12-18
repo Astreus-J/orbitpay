@@ -202,17 +202,23 @@ func signSubmitAndRead(ctx context.Context, t *testing.T, c *Client, payer *keyp
 	if err != nil {
 		t.Fatal(err)
 	}
-	send, err := c.rpc.SendTransaction(ctx, protocol.SendTransactionRequest{Transaction: b64})
+	send, err := call[protocol.SendTransactionResponse](ctx, c.rpc, protocol.SendTransactionMethodName, protocol.SendTransactionRequest{Transaction: b64})
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := map[string]any{"hashMatchesPrepared": hash == p.Hash.String(), "sendStatus": send.Status, "errorResult": send.ErrorResultXDR}
 	if send.Status == "PENDING" {
-		got, err := c.rpc.PollTransaction(ctx, hash)
-		if err != nil {
-			t.Fatal(err)
+		for i := 0; i < 30; i++ {
+			got, err := call[protocol.GetTransactionResponse](ctx, c.rpc, protocol.GetTransactionMethodName, protocol.GetTransactionRequest{Hash: hash})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != protocol.TransactionStatusNotFound {
+				out["status"], out["ledger"], out["withinValidUntil"] = got.Status, got.Ledger, uint64(got.Ledger) <= p.ValidUntil
+				break
+			}
+			time.Sleep(2 * time.Second)
 		}
-		out["status"], out["ledger"], out["withinValidUntil"] = got.Status, got.Ledger, uint64(got.Ledger) <= p.ValidUntil
 	}
 	return out
 }

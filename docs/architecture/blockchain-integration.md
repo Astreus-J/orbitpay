@@ -7,7 +7,7 @@ Status: **Proposed** ([ADR-0010](../decisions/0010-stellar-integration-strategy.
 Domain code never imports a blockchain SDK. Each network sits behind a port, implemented by one adapter, so adding a network means adding an adapter and a capability entry, not touching the core.
 
 ```text
-payment-engine / settlement ──▶ ChainClient (port) ◀── adapters/stellar ──▶ go-stellar-sdk rpcclient ──▶ Soroban RPC
+payment-engine / settlement ──▶ ChainClient (port) ◀── adapters/stellar ──▶ JSON-RPC over HTTP (go-stellar-sdk types) ──▶ Soroban RPC
 interoperability            ──▶ BridgeAdapter (port) ◀── adapters/cctp | adapters/layerzero
 ```
 
@@ -46,7 +46,7 @@ What a chain reports is evidence, not a verdict: `Get` returns the facts so the 
 
 ## The Stellar adapter: prepare and simulate (E03-03)
 
-`adapters/stellar` implements `Describe` and `Prepare` of the port today; the other methods follow in E03-05 (submit), E03-06 (read by hash) and E03-09 (balances and pre-checks), so the adapter does not yet satisfy `chain.Client` and the conformance suite cannot run on it. It is the only package that imports the Stellar SDK (a depguard rule and a test keep it so), and it imports neither the SDK's key package nor any signing call: what it returns can carry no secret.
+`adapters/stellar` implements `Describe`, `Prepare` and `Submit` of the port today; the other methods follow in E03-06 (read by hash) and E03-09 (balances and pre-checks), so the adapter does not yet satisfy `chain.Client` and the conformance suite cannot run on it. It is the only package that imports the Stellar SDK (a depguard rule and a test keep it so), and it imports neither the SDK's key package nor any signing call: what it returns can carry no secret.
 
 - **Testnet only.** `New` refuses a passphrase that is not the testnet's and an endpoint whose address looks like mainnet, carries credentials, or is plain http to a remote host, all before any call; it then asks the endpoint for its passphrase and refuses (`ErrNotTestnet`) one that answers with another. The API process does not connect: it uses only the adapter's asset table and address check.
 - **What a payment is.** One `InvokeHostFunction` that calls `transfer(from = source, to = payee, amount)` on the asset's Stellar Asset Contract. Lumens go through the native asset's contract, `CDLZFC3S…GCYSC`, and testnet USDC through `CBIELTK6…DAMA` (derived from the asset and the passphrase, and equal to the contracts read on the testnet in Gate S). Both have 7 decimals. A classic payment operation is not used: `simulateTransaction` rejects it.
@@ -57,6 +57,17 @@ What a chain reports is evidence, not a verdict: `Get` returns the facts so the 
 - **Errors say nothing of the provider.** A simulation the network refuses (insufficient funds, no trustline) is `ErrSimulationFailed`, an unreachable or malformed answer `ErrUnavailable`, a source that does not exist `ErrAccountNotFound`; the texts are fixed. A cancelled or expired context ends the wait for the endpoint at once.
 - **Recorded, not invented.** The answers in `adapters/stellar/testdata` were recorded from the real testnet by `record_test.go` (`go test -tags record`, with `ORBITPAY_RECORD=1`; throwaway keys, funded by friendbot) and trimmed to the fields `Prepare` reads. For the two scenarios that succeeded, the recorder signed the prepared transaction with the throwaway payer's key, submitted it and read it back: it landed within `ValidUntil` under the prepared hash. The USDC happy path was **not** run on the network (testnet USDC needs an outside faucet); its test uses a synthetic answer, labelled as such.
 - **Observed on the testnet.** A transfer of lumens to an account that does not exist yet simulates and succeeds, and creates the account. The adapter does not refuse it; the pre-checks (E03-09) and the engine decide whether a payment to an unfunded address is allowed.
+
+### Submit (E03-05)
+
+`Submit` takes the unsigned payload from `Prepare` and the signatures the signer produced, and says exactly one of three things: the network has the transaction (the hash is returned, and `Get` reads the result), the network definitively refused it (`ErrRejected`, after which a new attempt is safe), or nobody knows (`*AmbiguousError` with the hash, after which the caller reads the hash and never rebuilds).
+
+- **Before anything is sent**: the payload must be an unsigned envelope, every signature must be a 64-byte ed25519 signature that verifies over the transaction hash by an account of the testnet, the transaction's source must be among the signers, and no account may sign twice. Otherwise `ErrRejected` and no call is made.
+- **What the answers mean** (recorded on the testnet): `PENDING` and `DUPLICATE` mean the network has it. A transaction sent again after it was applied is answered `TRY_AGAIN_LATER`, which reads like "not now"; so any answer that settles nothing (`TRY_AGAIN_LATER`, no answer, a status or a hash that is not this transaction's) is followed by a read of the hash. Found: submitted, nothing more is sent. Not found: the same bytes are sent again, up to `SubmitAttempts` (default 3) with full-jitter pauses (250 ms doubling to 2 s), then `ErrAmbiguous`.
+- **`ERROR`** carries a result code. It is a rejection only when the hash is read and is not on the chain, and no earlier attempt of this call is in doubt: a transaction that was applied is refused with `TxBadSeq` when its answer was lost and it is sent again. Recorded on the testnet: `TxBadSeq` (another transaction took the sequence number) and `TxTooLate` (the ledger window closed). The code is taken from the XDR's enum, never from provider text.
+- **Contexts**: a context that has ended before anything is sent is returned as itself. One that ends after a send was attempted is ambiguous, with the hash and without the context's error (an `AmbiguousError` never matches `ErrUnavailable` or a context error, so a caller that tests those first cannot take it for something it may rebuild after).
+- **Evidence**: `Config.OnSubmit` receives the network's answer to every attempt (status, hash, latest ledger, error result, bounded in size, no signature, no key). The adapter keeps nothing itself; the settlement module (E10-01) is where the caller stores it.
+- **The RPC client** is the adapter's own small JSON-RPC client over `net/http`, with the SDK's protocol types. The SDK's client was dropped because one call that hangs holds up every later call on it until the HTTP timeout (seen while testing the timeout case), which is exactly when `Submit` must read a hash. A call whose context has no deadline is cut off after 30 s.
 
 ## Stellar specifics that shape the design
 

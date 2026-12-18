@@ -16,8 +16,7 @@ import (
 // reaches only what it lists below. A change to the list is a decision to make on purpose.
 func TestTheAdapterCannotHoldOrUseAKey(t *testing.T) {
 	allowed := map[string]bool{
-		"context": true, "errors": true, "fmt": true, "math": true, "net": true, "net/http": true, "net/url": true, "strings": true, "time": true,
-		"github.com/stellar/go-stellar-sdk/clients/rpcclient":         true,
+		"bytes": true, "context": true, "crypto/ed25519": true, "encoding/base64": true, "encoding/hex": true, "encoding/json": true, "errors": true, "fmt": true, "io": true, "math": true, "math/rand/v2": true, "net": true, "net/http": true, "net/url": true, "strings": true, "time": true,
 		"github.com/stellar/go-stellar-sdk/network":                   true,
 		"github.com/stellar/go-stellar-sdk/protocols/rpc":             true,
 		"github.com/stellar/go-stellar-sdk/strkey":                    true,
@@ -26,7 +25,7 @@ func TestTheAdapterCannotHoldOrUseAKey(t *testing.T) {
 		"github.com/Astreus-J/orbitpay/services/kernel":               true,
 		"github.com/Astreus-J/orbitpay/services/payment-engine/chain": true,
 	}
-	port := map[string]bool{"SigningRequirement": true, "SignTransaction": true, "SignAuthEntry": true, "Signature": true, "Signatures": true}
+	port := map[string]bool{"SigningRequirement": true, "SignTransaction": true, "SignAuthEntry": true, "Signature": true, "Signatures": true, "Signed": true, "SignatureHint": true, "SignatureSize": true}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

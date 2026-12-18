@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/stellar/go-stellar-sdk/clients/rpcclient"
 	"github.com/stellar/go-stellar-sdk/network"
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/txnbuild"
@@ -15,14 +14,10 @@ import (
 	"github.com/Astreus-J/orbitpay/services/payment-engine/chain"
 )
 
-// callTimeout bounds one RPC call whose context has no deadline. A variable only so a test can
-// shorten it.
-var callTimeout = DefaultTimeout
-
 // Client prepares payments on the Stellar testnet through a Soroban RPC endpoint. It is safe for
 // concurrent use and holds no key.
 type Client struct {
-	rpc    *rpcclient.Client
+	rpc    *rpcClient
 	cfg    Config
 	assets []asset
 }
@@ -39,21 +34,22 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{rpc: rpcclient.NewClient(cfg.RPCURL, cfg.HTTPClient), cfg: cfg, assets: assets}
-	got, err := call(ctx, c.rpc.GetNetwork)
+	c := &Client{rpc: &rpcClient{url: cfg.RPCURL, http: cfg.HTTPClient}, cfg: cfg, assets: assets}
+	got, err := call[protocol.GetNetworkResponse](ctx, c.rpc, protocol.GetNetworkMethodName, nil)
 	if err != nil {
-		_ = c.rpc.Close()
 		return nil, unavailable(ctx, "getNetwork")
 	}
 	if got.Passphrase != network.TestNetworkPassphrase {
-		_ = c.rpc.Close()
 		return nil, fmt.Errorf("%w: the endpoint reports another network", ErrNotTestnet)
 	}
 	return c, nil
 }
 
-// Close releases the connection.
-func (c *Client) Close() error { return c.rpc.Close() }
+// Close releases the idle connections. The client can still be used afterwards.
+func (c *Client) Close() error {
+	c.rpc.http.CloseIdleConnections()
+	return nil
+}
 
 // Describe implements chain.Client: the testnet, the assets this adapter carries, and Stellar's
 // finality (the ledger that includes a transaction is final).
@@ -96,7 +92,7 @@ func (c *Client) Prepare(ctx context.Context, req chain.PrepareRequest) (chain.P
 		return chain.Prepared{}, err
 	}
 
-	latest, err := call(ctx, c.rpc.GetLatestLedger)
+	latest, err := call[protocol.GetLatestLedgerResponse](ctx, c.rpc, protocol.GetLatestLedgerMethodName, nil)
 	if err != nil {
 		return chain.Prepared{}, unavailable(ctx, "getLatestLedger")
 	}
@@ -134,9 +130,8 @@ func (c *Client) Prepare(ctx context.Context, req chain.PrepareRequest) (chain.P
 	if err != nil {
 		return chain.Prepared{}, fmt.Errorf("stellar: encoding the transaction: %w", err)
 	}
-	sim, err := call(ctx, func(ctx context.Context) (protocol.SimulateTransactionResponse, error) {
-		return c.rpc.SimulateTransaction(ctx, protocol.SimulateTransactionRequest{Transaction: probeXDR})
-	})
+	sim, err := call[protocol.SimulateTransactionResponse](ctx, c.rpc, protocol.SimulateTransactionMethodName,
+		protocol.SimulateTransactionRequest{Transaction: probeXDR})
 	if err != nil {
 		return chain.Prepared{}, unavailable(ctx, "simulateTransaction")
 	}
@@ -237,9 +232,8 @@ func (c *Client) sequence(ctx context.Context, address string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("stellar: encoding the account key: %w", err)
 	}
-	resp, err := call(ctx, func(ctx context.Context) (protocol.GetLedgerEntriesResponse, error) {
-		return c.rpc.GetLedgerEntries(ctx, protocol.GetLedgerEntriesRequest{Keys: []string{key}})
-	})
+	resp, err := call[protocol.GetLedgerEntriesResponse](ctx, c.rpc, protocol.GetLedgerEntriesMethodName,
+		protocol.GetLedgerEntriesRequest{Keys: []string{key}})
 	if err != nil {
 		return 0, unavailable(ctx, "getLedgerEntries")
 	}
@@ -366,33 +360,4 @@ func unavailable(ctx context.Context, call string) error {
 		return fmt.Errorf("stellar: %s: %w", call, err)
 	}
 	return fmt.Errorf("%w: %s did not answer", chain.ErrUnavailable, call)
-}
-
-// call runs one RPC call and gives up on it when ctx ends. The SDK's client does not always return
-// when its context ends while the endpoint is slow, and a payment engine that cannot stop waiting
-// is worse than one that abandons the answer; the abandoned call finishes in the background, bounded
-// by its context, and its result is dropped. A context with no deadline gets callTimeout, so a
-// caller that brings neither a deadline nor an HTTP client with a timeout cannot wait forever.
-func call[T any](ctx context.Context, f func(context.Context) (T, error)) (T, error) {
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, callTimeout)
-		defer cancel()
-	}
-	type result struct {
-		v   T
-		err error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		v, err := f(ctx)
-		ch <- result{v, err}
-	}()
-	select {
-	case r := <-ch:
-		return r.v, r.err
-	case <-ctx.Done():
-		var zero T
-		return zero, ctx.Err()
-	}
 }

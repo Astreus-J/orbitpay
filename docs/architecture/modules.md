@@ -37,7 +37,7 @@ apps  ──▶  services  ◀──  adapters
 | Port | Defined by | Implemented by |
 |---|---|---|
 | `Signer` (request a signature for a prepared payload) | payment-engine, package `signer` | outside OrbitPay: local agent key, wallet integration (never in the API process); for tests only, `signer/signertest` (key generated at run time, testnet only) |
-| `ChainClient` (simulate, submit, observe, finality) | payment-engine, package `chain` ([blockchain-integration.md](blockchain-integration.md)); test double `chain/mockchain` | `adapters/stellar` (prepare and simulate only so far: `Describe` and `Prepare`; `Submit`, `Get`, `Finality` and `Balance` arrive with E03-05, E03-06 and E03-09) |
+| `ChainClient` (simulate, submit, observe, finality) | payment-engine, package `chain` ([blockchain-integration.md](blockchain-integration.md)); test double `chain/mockchain` | `adapters/stellar` (`Describe`, `Prepare` and `Submit` so far; `Get`, `Finality` and `Balance` arrive with E03-06 and E03-09) |
 | `ProtocolAdapter` (parse demand, build credential, parse settlement) | payment-engine | `adapters/x402`, `adapters/mpp` |
 | `BridgeAdapter` (quote, initiate, track, normalize status) | interoperability | `adapters/cctp`, `adapters/layerzero` |
 | `IntentStore` | payment-engine | `adapters/postgres` ([ADR-0017](../decisions/0017-postgresql-driver-and-store-placement.md)) |

@@ -3,20 +3,20 @@
   "asset": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
   "calls": {
     "getLatestLedger": {
-      "id": "c87ac1a58786b9fc1b1259df1bdc15f9be37d53284ccdea791bb5dc737ce1ef1",
+      "id": "69161fb818681473ec105b7cbb5db19eaab9f40f5deb0f1513bf0813f9f5d792",
       "protocolVersion": 30,
-      "sequence": 6305433
+      "sequence": 6305734
     },
     "getLedgerEntries": {
       "entries": [
         {
-          "key": "AAAAAAAAAAA78Ukt+2OruaRZa2bUPkzVqwmCEohhHlXRwvZQjQQ+YA==",
-          "xdr": "AAAAAAAAAAA78Ukt+2OruaRZa2bUPkzVqwmCEohhHlXRwvZQjQQ+YAAAABdCgNBgAGA2lgAAAAIAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAABgNpkAAAAAayRy5A==",
-          "lastModifiedLedgerSeq": 6305433,
+          "key": "AAAAAAAAAACkEMSfyrrkMXOBrDa8lB5DHLpXcc2w2KSlRiNQdO43RA==",
+          "xdr": "AAAAAAAAAACkEMSfyrrkMXOBrDa8lB5DHLpXcc2w2KSlRiNQdO43RAAAABdCgNBgAGA3wwAAAAIAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAABgN8YAAAAAayR4xQ==",
+          "lastModifiedLedgerSeq": 6305734,
           "extXdr": "AAAAAA=="
         }
       ],
-      "latestLedger": 6305433
+      "latestLedger": 6305734
     },
     "getNetwork": {
       "friendbotUrl": "https://friendbot.stellar.org/",
@@ -25,16 +25,16 @@
     },
     "simulateTransaction": {
       "error": "HostError: Error(Contract, #13)",
-      "latestLedger": 6305433
+      "latestLedger": 6305734
     }
   },
   "hash": "",
   "outcome": "chain: simulation failed: the network would not execute the payment",
-  "payee": "GAVV7GUQJ77TBVPBI3NTR5PBZFLIUN2EVVPTTBDGZYOBMSADITC7JA33",
-  "recorded": "2026-12-17T23:40:22Z",
+  "payee": "GDKNACWHYNAKIWOOXOS6AOYSCDXCHH52VVLB22VQE3UPPYRVXDVGO3U5",
+  "recorded": "2026-12-18T00:05:28Z",
   "reference": "",
   "scenario": "usdc_no_balance",
-  "source": "GA57CSJN7NR2XONELFVWNVB6JTK2WCMCCKEGCHSV2HBPMUENAQ7GBW3R",
+  "source": "GCSBBRE7ZK5OIMLTQGWDNPEUDZBRZOSXOHG3BWFEUVDCGUDU5Y3UI5K6",
   "submittedAfterwards": null,
   "validUntil": 0
 }

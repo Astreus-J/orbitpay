@@ -1,0 +1,46 @@
+{
+  "amount": 50000000,
+  "asset": "native",
+  "calls": {
+    "getNetwork": {
+      "passphrase": "Test SDF Network ; September 2015",
+      "protocolVersion": 30
+    }
+  },
+  "hash": "1f14b079f058947b365cbcad3a52754ab7f6dd18245a224a0460e690e74c1d8b",
+  "outcome": "\u003cnil\u003e",
+  "payee": "GBUPRCV5LA3Z6N7U2JHSZDILHQ52Y7VXSNN3DXKIRUQFZJRGZVLPIWCS",
+  "payload": "AAAAAgAAAAArJqqh4VYldgvodUrmneTo9/7dPy2RPMwODIERxo7EagAAMa0AYDe8AAAAAQAAAAIAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAGA3+gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAAB15KLcsJwPM/q9+uf9O9NUEpVqLl5/JtFDqLIQrTRzmEAAAAIdHJhbnNmZXIAAAADAAAAEgAAAAAAAAAAKyaqoeFWJXYL6HVK5p3k6Pf+3T8tkTzMDgyBEcaOxGoAAAASAAAAAAAAAABo+Iq9WDefN/TSTyyNCzw7rH63k1ux3UiNIFymJs1W9AAAAAoAAAAAAAAAAAAAAAAC+vCAAAAAAQAAAAAAAAAAAAAAAdeSi3LCcDzP6vfrn/TvTVBKVai5efybRQ6iyEK00c5hAAAACHRyYW5zZmVyAAAAAwAAABIAAAAAAAAAACsmqqHhViV2C+h1Suad5Oj3/t0/LZE8zA4MgRHGjsRqAAAAEgAAAAAAAAAAaPiKvVg3nzf00k8sjQs8O6x+t5Nbsd1IjSBcpibNVvQAAAAKAAAAAAAAAAAAAAAAAvrwgAAAAAAAAAABAAAAAAAAAAEAAAAGAAAAAdeSi3LCcDzP6vfrn/TvTVBKVai5efybRQ6iyEK00c5hAAAAFAAAAAEAAAACAAAAAAAAAAArJqqh4VYldgvodUrmneTo9/7dPy2RPMwODIERxo7EagAAAAAAAAAAaPiKvVg3nzf00k8sjQs8O6x+t5Nbsd1IjSBcpibNVvQAAzCEAAABIAAAASAAAAAAAAAtxQAAAAA=",
+  "recorded": "2026-12-18T00:04:45Z",
+  "scenario": "submit_ok",
+  "sequences": {
+    "getTransaction": [
+      {
+        "latestLedger": 6305725,
+        "ledger": 0,
+        "status": "NOT_FOUND",
+        "txHash": "1f14b079f058947b365cbcad3a52754ab7f6dd18245a224a0460e690e74c1d8b"
+      },
+      {
+        "latestLedger": 6305726,
+        "ledger": 6305726,
+        "status": "SUCCESS",
+        "txHash": "1f14b079f058947b365cbcad3a52754ab7f6dd18245a224a0460e690e74c1d8b"
+      }
+    ],
+    "sendTransaction": [
+      {
+        "hash": "1f14b079f058947b365cbcad3a52754ab7f6dd18245a224a0460e690e74c1d8b",
+        "latestLedger": 6305725,
+        "status": "PENDING"
+      }
+    ]
+  },
+  "signatures": [
+    {
+      "account": "GAVSNKVB4FLCK5QL5B2UVZU54TUPP7W5H4WZCPGMBYGICEOGR3CGU4BK",
+      "data": "J+lGNL7pxpu5dVlOd/L1vXfUsSgoTu/UUgK0vlMvCXv1JvmwWrDCfH2zOm0SkTnfbxB4udSVCMFv5nLe3HxqDA=="
+    }
+  ],
+  "source": "GAVSNKVB4FLCK5QL5B2UVZU54TUPP7W5H4WZCPGMBYGICEOGR3CGU4BK"
+}

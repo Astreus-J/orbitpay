@@ -1,6 +1,7 @@
 package stellar
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -30,6 +31,10 @@ const (
 	// DefaultMaxFee is the most a prepared transaction may cost, in stroops (one lumen). The
 	// simulation is the RPC's word, and a wrong or hostile RPC must not be able to name any fee.
 	DefaultMaxFee = 10_000_000
+	// DefaultSubmitAttempts is how many times Submit sends a transaction before reading its hash.
+	DefaultSubmitAttempts = 3
+	// MaxSubmitAttempts bounds SubmitAttempts.
+	MaxSubmitAttempts = 8
 	// DefaultTimeout bounds one RPC call when the config brings no HTTP client of its own.
 	DefaultTimeout = 30 * time.Second
 )
@@ -52,6 +57,19 @@ type Config struct {
 	InclusionFee int64
 	// MaxFee is the most a prepared transaction may cost in total, in stroops.
 	MaxFee int64
+	// SubmitAttempts is how many times Submit sends the same signed transaction before it reads the
+	// hash and gives up with an ambiguous result. Zero means DefaultSubmitAttempts.
+	SubmitAttempts int
+	// OnSubmit, when set, is called with the network's answer to every attempt to send a
+	// transaction, so the caller can keep it as evidence (E10-01). It is called on the goroutine
+	// of Submit and must return quickly. Its argument holds no signature and no key.
+	OnSubmit func(SubmitEvidence)
+
+	// Unexported so tests can run without waiting: the pause between attempts and its jitter.
+	sleep     func(context.Context, time.Duration) error
+	jitter    func(time.Duration) time.Duration
+	retryBase time.Duration
+	retryCap  time.Duration
 }
 
 // withDefaults returns the config with every unset field filled in and every field checked.
@@ -79,6 +97,18 @@ func (c Config) withDefaults() (Config, error) {
 		c.MaxFee = DefaultMaxFee
 	case c.MaxFee < c.InclusionFee:
 		return Config{}, errors.New("stellar: MaxFee is below InclusionFee")
+	}
+	switch {
+	case c.SubmitAttempts == 0:
+		c.SubmitAttempts = DefaultSubmitAttempts
+	case c.SubmitAttempts < 0 || c.SubmitAttempts > MaxSubmitAttempts:
+		return Config{}, fmt.Errorf("stellar: SubmitAttempts must be between 1 and %d", MaxSubmitAttempts)
+	}
+	if c.sleep == nil {
+		c.sleep, c.jitter = realSleep, realJitter
+	}
+	if c.retryBase == 0 {
+		c.retryBase, c.retryCap = 250*time.Millisecond, 2*time.Second
 	}
 	if c.HTTPClient == nil {
 		c.HTTPClient = &http.Client{Timeout: DefaultTimeout}

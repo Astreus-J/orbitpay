@@ -1,0 +1,42 @@
+{
+  "amount": 50000000,
+  "asset": "native",
+  "calls": {
+    "getNetwork": {
+      "passphrase": "Test SDF Network ; September 2015",
+      "protocolVersion": 30
+    }
+  },
+  "hash": "6734a09f47202f27f8b3719a786ef3d73f026f81cb084734400c593047e77fe1",
+  "outcome": "chain: transaction rejected: the network did not accept it (TxBadSeq)",
+  "payee": "GBUPRCV5LA3Z6N7U2JHSZDILHQ52Y7VXSNN3DXKIRUQFZJRGZVLPIWCS",
+  "payload": "AAAAAgAAAAArJqqh4VYldgvodUrmneTo9/7dPy2RPMwODIERxo7EagAAMa0AYDe8AAAAAQAAAAIAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAGA3+gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAAB15KLcsJwPM/q9+uf9O9NUEpVqLl5/JtFDqLIQrTRzmEAAAAIdHJhbnNmZXIAAAADAAAAEgAAAAAAAAAAKyaqoeFWJXYL6HVK5p3k6Pf+3T8tkTzMDgyBEcaOxGoAAAASAAAAAAAAAABo+Iq9WDefN/TSTyyNCzw7rH63k1ux3UiNIFymJs1W9AAAAAoAAAAAAAAAAAAAAAADk4cAAAAAAQAAAAAAAAAAAAAAAdeSi3LCcDzP6vfrn/TvTVBKVai5efybRQ6iyEK00c5hAAAACHRyYW5zZmVyAAAAAwAAABIAAAAAAAAAACsmqqHhViV2C+h1Suad5Oj3/t0/LZE8zA4MgRHGjsRqAAAAEgAAAAAAAAAAaPiKvVg3nzf00k8sjQs8O6x+t5Nbsd1IjSBcpibNVvQAAAAKAAAAAAAAAAAAAAAAA5OHAAAAAAAAAAABAAAAAAAAAAEAAAAGAAAAAdeSi3LCcDzP6vfrn/TvTVBKVai5efybRQ6iyEK00c5hAAAAFAAAAAEAAAACAAAAAAAAAAArJqqh4VYldgvodUrmneTo9/7dPy2RPMwODIERxo7EagAAAAAAAAAAaPiKvVg3nzf00k8sjQs8O6x+t5Nbsd1IjSBcpibNVvQAAzCEAAABIAAAASAAAAAAAAAtxQAAAAA=",
+  "recorded": "2026-12-18T00:04:46Z",
+  "returned": "",
+  "scenario": "submit_bad_seq",
+  "sequences": {
+    "getTransaction": [
+      {
+        "latestLedger": 6305726,
+        "ledger": 0,
+        "status": "NOT_FOUND",
+        "txHash": "6734a09f47202f27f8b3719a786ef3d73f026f81cb084734400c593047e77fe1"
+      }
+    ],
+    "sendTransaction": [
+      {
+        "errorResultXdr": "AAAAAAAALin////7AAAAAA==",
+        "hash": "6734a09f47202f27f8b3719a786ef3d73f026f81cb084734400c593047e77fe1",
+        "latestLedger": 6305726,
+        "status": "ERROR"
+      }
+    ]
+  },
+  "signatures": [
+    {
+      "account": "GAVSNKVB4FLCK5QL5B2UVZU54TUPP7W5H4WZCPGMBYGICEOGR3CGU4BK",
+      "data": "rKoCmLSZEXEYQyzLEDSDzkJPQ+bAGYuOqzCeLsTaZgiXlRx44i6dEtt3KT/G6CGO0MXi/uhyc1lALJgNvC/ZBQ=="
+    }
+  ],
+  "source": "GAVSNKVB4FLCK5QL5B2UVZU54TUPP7W5H4WZCPGMBYGICEOGR3CGU4BK"
+}
