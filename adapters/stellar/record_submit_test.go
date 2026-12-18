@@ -151,7 +151,7 @@ func TestRecordSubmitFixtures(t *testing.T) {
 	}
 	wait := func(c *Client, hash chain.TxHash) {
 		for i := 0; i < 30; i++ {
-			if ok, err := c.landed(ctx, hash); err == nil && ok {
+			if seen, err := c.landed(ctx, hash); err == nil && seen.found {
 				return
 			}
 			time.Sleep(2 * time.Second)
@@ -198,8 +198,8 @@ func TestRecordSubmitFixtures(t *testing.T) {
 	c3 := newClient(rec3, 0)
 	signed3 := sign(second)
 	h3, serr3 := c3.Submit(ctx, signed3)
-	if !errors.Is(serr3, chain.ErrRejected) {
-		t.Logf("expected a rejection for the stale sequence, got %v", serr3)
+	if !errors.Is(serr3, chain.ErrAmbiguous) {
+		t.Logf("expected an ambiguous result for the stale sequence while its window is open, got %v", serr3)
 	}
 	save("submit_bad_seq", signed3, chain.TxHash(second.Hash), rec3, serr3, map[string]any{"returned": h3})
 

@@ -78,7 +78,7 @@ func call[T any](ctx context.Context, r *rpcClient, method string, params any) (
 		Result json.RawMessage `json:"result"`
 		Error  json.RawMessage `json:"error"`
 	}
-	if err := json.Unmarshal(raw, &env); err != nil || len(env.Error) > 0 && string(env.Error) != "null" || len(env.Result) == 0 {
+	if err := json.Unmarshal(raw, &env); err != nil || len(env.Error) > 0 && string(env.Error) != "null" || len(env.Result) == 0 || string(env.Result) == "null" {
 		return zero, errRPC
 	}
 	var out T

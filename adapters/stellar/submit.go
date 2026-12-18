@@ -48,11 +48,13 @@ const (
 //
 //   - PENDING, or DUPLICATE (the same transaction is already queued): the network has it. The
 //     hash is returned and the caller reads the result with Get.
-//   - ERROR: the network refused it. Before saying so, the hash is read: a transaction that was
-//     applied by an earlier attempt is refused with a bad sequence number, and calling that a
+//   - ERROR: the network refused it. Before saying so, the hash is read: core can refuse a
+//     transaction that was already applied (a bad sequence number, too late), and calling that a
 //     rejection would let the caller build a second payment. Found: the hash is returned as
-//     submitted. Not found and every attempt got a usable answer: chain.ErrRejected, which is
-//     the one outcome after which a new attempt is safe.
+//     submitted. Not found: chain.ErrRejected, the one outcome after which a new attempt is
+//     safe, only when the RPC's latest ledger is past the transaction's ledger bounds (nothing
+//     can include it any more) or the transaction is malformed in itself. Anything else, a
+//     refusal while the window is still open included, is ambiguous.
 //   - TRY_AGAIN_LATER (which is also what the network says to a transaction that was already
 //     applied), a call that fails or does not answer, an answer that names another hash, or a
 //     status this adapter does not know: nothing is known. The hash is read; if the transaction is
@@ -68,10 +70,11 @@ func (c *Client) Submit(ctx context.Context, tx chain.Signed) (chain.TxHash, err
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	envelope, hash, err := c.assemble(tx)
+	sub, err := c.assemble(tx)
 	if err != nil {
 		return "", err
 	}
+	envelope, hash := sub.envelope, sub.hash
 
 	var (
 		unsure   bool // an attempt ended with no usable answer: the transaction may be on its way
@@ -102,7 +105,7 @@ func (c *Client) Submit(ctx context.Context, tx chain.Signed) (chain.TxHash, err
 			case resp.Status == sendPending || resp.Status == sendDuplicate:
 				return hash, nil
 			case resp.Status == sendError:
-				return c.refused(ctx, hash, resp, unsure)
+				return c.refused(ctx, sub, resp, unsure)
 			case resp.Status == sendTryAgain:
 				code = "try_again_later"
 			default:
@@ -112,48 +115,84 @@ func (c *Client) Submit(ctx context.Context, tx chain.Signed) (chain.TxHash, err
 		// Nothing is settled. Before the same bytes are sent again, read the hash: if the
 		// transaction is already on the chain there is nothing to send.
 		unsure, lastCode = true, code
-		if landed, _ := c.landed(ctx, hash); landed {
+		seen, err := c.landed(ctx, hash)
+		switch {
+		case err != nil:
+		case seen.found:
 			return hash, nil
+		case seen.closed(sub.maxLedger):
+			return "", expired()
 		}
 	}
 	return "", ambiguous(hash, lastCode)
 }
 
-// refused handles an ERROR answer: a rejection only when the hash is not on the chain and no earlier
-// attempt is still in doubt.
-func (c *Client) refused(ctx context.Context, hash chain.TxHash, resp protocol.SendTransactionResponse, unsure bool) (chain.TxHash, error) {
-	landed, err := c.landed(ctx, hash)
+// refused handles an ERROR answer. A rejection is the one result after which the caller may build
+// a new payment, so it needs proof that this transaction can never land:
+//
+//   - the hash is read and is not on the chain, and the RPC's own latest ledger is past the
+//     transaction's ledger bounds, so nothing can include it any more; or
+//   - the hash is not on the chain, no earlier attempt is in doubt, and the code says the
+//     transaction itself is malformed (a verdict no applied transaction could get).
+//
+// "Not found" alone is not proof, and neither is the code: a transaction that was applied is
+// refused with a bad sequence number or as too late when it is sent again, and the RPC reads the
+// ledgers a little behind the network. Anything else is ambiguous.
+func (c *Client) refused(ctx context.Context, sub assembled, resp protocol.SendTransactionResponse, unsure bool) (chain.TxHash, error) {
+	seen, err := c.landed(ctx, sub.hash)
 	switch {
-	case landed:
-		return hash, nil
-	case err != nil || unsure:
-		return "", ambiguous(hash, "refused, but the hash could not be read or an earlier attempt is in doubt")
+	case err != nil:
+		return "", ambiguous(sub.hash, "refused, but the hash could not be read")
+	case seen.found:
+		return sub.hash, nil
+	case seen.closed(sub.maxLedger):
+		return "", fmt.Errorf("%w: the network did not accept it (%s) and its ledger window has closed", chain.ErrRejected, resultCode(resp.ErrorResultXDR))
+	case !unsure && malformed(resp.ErrorResultXDR):
+		return "", fmt.Errorf("%w: the network did not accept it (%s)", chain.ErrRejected, resultCode(resp.ErrorResultXDR))
 	}
-	return "", fmt.Errorf("%w: the network did not accept it (%s)", chain.ErrRejected, resultCode(resp.ErrorResultXDR))
+	return "", ambiguous(sub.hash, "refused, but it may have been applied: its ledger window is still open")
 }
 
-// landed reads the hash: true when the transaction is in a ledger, whether it succeeded or failed.
+// expired is the rejection of a transaction that was never taken and whose window has closed.
+func expired() error {
+	return fmt.Errorf("%w: the transaction was not taken before its ledger window closed", chain.ErrRejected)
+}
+
+// seen is what a read of a hash found.
+type seen struct {
+	found  bool
+	latest uint32 // the newest ledger the RPC has ingested, as it said in the same answer
+}
+
+// closed reports whether, as far as this RPC has read, no later ledger can include a transaction
+// whose ledger bounds end at maxLedger (exclusive): found is false and the next ledger would be
+// the last that was allowed.
+func (s seen) closed(maxLedger uint32) bool {
+	return !s.found && s.latest > 0 && maxLedger > 0 && s.latest >= maxLedger-1
+}
+
+// landed reads the hash: found when the transaction is in a ledger, whether it succeeded or failed.
 // An error means it could not be read, which is not an answer.
-func (c *Client) landed(ctx context.Context, hash chain.TxHash) (bool, error) {
+func (c *Client) landed(ctx context.Context, hash chain.TxHash) (seen, error) {
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return seen{}, ctx.Err()
 	}
 	got, err := call[protocol.GetTransactionResponse](ctx, c.rpc, protocol.GetTransactionMethodName,
 		protocol.GetTransactionRequest{Hash: hash.String()})
 	if err != nil {
-		return false, unavailable(ctx, "getTransaction")
+		return seen{}, unavailable(ctx, "getTransaction")
 	}
 	switch got.Status {
 	case protocol.TransactionStatusSuccess, protocol.TransactionStatusFailed:
 		// An answer about another transaction is not an answer about this one.
 		if got.TransactionHash != "" && got.TransactionHash != hash.String() {
-			return false, fmt.Errorf("%w: getTransaction answered for another hash", chain.ErrUnavailable)
+			return seen{}, fmt.Errorf("%w: getTransaction answered for another hash", chain.ErrUnavailable)
 		}
-		return true, nil
+		return seen{found: true, latest: got.LatestLedger}, nil
 	case protocol.TransactionStatusNotFound:
-		return false, nil
+		return seen{latest: got.LatestLedger}, nil
 	}
-	return false, fmt.Errorf("%w: getTransaction gave a status this adapter does not know", chain.ErrUnavailable)
+	return seen{}, fmt.Errorf("%w: getTransaction gave a status this adapter does not know", chain.ErrUnavailable)
 }
 
 func ambiguous(hash chain.TxHash, why string) error {
@@ -232,11 +271,33 @@ func resultCode(resultXDR string) string {
 	return strings.TrimPrefix(r.Result.Code.String(), "TransactionResultCode")
 }
 
+// malformed reports whether an error result says the transaction itself is unacceptable whatever
+// the state of the chain: a verdict a transaction that was applied could never be given.
+func malformed(resultXDR string) bool {
+	var r xdr.TransactionResult
+	if resultXDR == "" || xdr.SafeUnmarshalBase64(resultXDR, &r) != nil {
+		return false
+	}
+	switch r.Result.Code {
+	case xdr.TransactionResultCodeTxMalformed, xdr.TransactionResultCodeTxMissingOperation, xdr.TransactionResultCodeTxNotSupported:
+		return true
+	}
+	return false
+}
+
+// assembled is a signed transaction ready to send.
+type assembled struct {
+	envelope string
+	hash     chain.TxHash
+	// maxLedger is the exclusive upper bound of the ledgers that may include it. Never zero.
+	maxLedger uint32
+}
+
 // assemble checks a signed transaction without the network and returns the envelope to send and
 // its hash. Everything wrong with it is chain.ErrRejected.
-func (c *Client) assemble(s chain.Signed) (string, chain.TxHash, error) {
-	reject := func(why string) (string, chain.TxHash, error) {
-		return "", "", fmt.Errorf("%w: %s", chain.ErrRejected, why)
+func (c *Client) assemble(s chain.Signed) (assembled, error) {
+	reject := func(why string) (assembled, error) {
+		return assembled{}, fmt.Errorf("%w: %s", chain.ErrRejected, why)
 	}
 	if len(s.Payload) == 0 || len(s.Payload) > maxPayloadBytes {
 		return reject("the payload is empty or too large")
@@ -255,6 +316,13 @@ func (c *Client) assemble(s chain.Signed) (string, chain.TxHash, error) {
 	if len(s.Signatures) == 0 || len(s.Signatures) > maxSignatures {
 		return reject("the transaction is not signed")
 	}
+	// A transaction with no last ledger can land at any time, so a caller could never know that one
+	// that was not found never will. Prepare always sets one.
+	cond := tx.ToXDR().V1.Tx.Cond
+	if cond.Type != xdr.PreconditionTypePrecondV2 || cond.V2 == nil || cond.V2.LedgerBounds == nil || cond.V2.LedgerBounds.MaxLedger == 0 {
+		return reject("the transaction has no last ledger")
+	}
+	maxLedger := uint32(cond.V2.LedgerBounds.MaxLedger)
 	hashHex, err := tx.HashHex(c.cfg.Passphrase)
 	if err != nil {
 		return reject("the transaction cannot be hashed")
@@ -307,5 +375,5 @@ func (c *Client) assemble(s chain.Signed) (string, chain.TxHash, error) {
 	if err != nil {
 		return reject("the transaction cannot be hashed")
 	}
-	return envelope, h, nil
+	return assembled{envelope: envelope, hash: h, maxLedger: maxLedger}, nil
 }

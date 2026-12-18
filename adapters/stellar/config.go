@@ -110,9 +110,16 @@ func (c Config) withDefaults() (Config, error) {
 	if c.retryBase == 0 {
 		c.retryBase, c.retryCap = 250*time.Millisecond, 2*time.Second
 	}
-	if c.HTTPClient == nil {
-		c.HTTPClient = &http.Client{Timeout: DefaultTimeout}
+	// The endpoint is the one that was checked, so the signed transaction goes there and nowhere
+	// else: a redirect is an answer, not a place to follow. The caller's client is copied, not
+	// changed.
+	hc := &http.Client{Timeout: DefaultTimeout}
+	if c.HTTPClient != nil {
+		copied := *c.HTTPClient
+		hc = &copied
 	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c.HTTPClient = hc
 	return c, nil
 }
 

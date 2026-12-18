@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -122,28 +124,126 @@ func TestSubmitATransactionThatAlreadyLandedIsFoundNotResent(t *testing.T) {
 	}
 }
 
-func TestSubmitARefusedTransactionIsRejectedAndOnlyThen(t *testing.T) {
-	for name, code := range map[string]string{"submit_bad_seq": "TxBadSeq", "submit_too_late": "TxTooLate"} {
-		t.Run(name, func(t *testing.T) {
-			f := loadFixture(t, name)
-			srv := replay(t, f, nil)
-			c, _ := submitClient(t, srv, nil)
-			hash, err := c.Submit(bg, f.signed(t))
-			if !errors.Is(err, chain.ErrRejected) || hash != "" || errors.Is(err, chain.ErrAmbiguous) {
-				t.Fatalf("got %q, %v; want ErrRejected", hash, err)
-			}
-			if !strings.Contains(err.Error(), code) {
-				t.Errorf("err = %v; want the result code %s", err, code)
-			}
-			// It was read before it was called a rejection, and not sent again.
-			if srv.count("sendTransaction") != 1 || srv.count("getTransaction") != 1 {
-				t.Errorf("send %d, read %d", srv.count("sendTransaction"), srv.count("getTransaction"))
-			}
-		})
+// maxLedgerOf is the last-ledger bound (exclusive) of a fixture's transaction.
+func maxLedgerOf(t testing.TB, f fixture) uint32 {
+	t.Helper()
+	sub, err := (&Client{cfg: Config{Passphrase: network.TestNetworkPassphrase}}).assemble(f.signed(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sub.maxLedger
+}
+
+// notFoundAt is a read that finds nothing, by an RPC that has ingested up to the ledger.
+func notFoundAt(latest uint32) answerFn {
+	return func() answer {
+		return answer{result: map[string]any{"status": "NOT_FOUND", "latestLedger": latest}}
 	}
 }
 
-// --- ambiguity (synthetic answers, built on the recorded transaction) ---
+func TestSubmitATransactionWhoseWindowClosedAndWasRefusedIsRejected(t *testing.T) {
+	// Recorded: a transaction sent after its ledger window closed is refused (TxTooLate); read by
+	// hash it is not found, and the RPC's own latest ledger is past the window.
+	f := loadFixture(t, "submit_too_late")
+	srv := replay(t, f, nil)
+	c, _ := submitClient(t, srv, nil)
+	hash, err := c.Submit(bg, f.signed(t))
+	if !errors.Is(err, chain.ErrRejected) || hash != "" || errors.Is(err, chain.ErrAmbiguous) {
+		t.Fatalf("got %q, %v; want ErrRejected", hash, err)
+	}
+	if !strings.Contains(err.Error(), "TxTooLate") {
+		t.Errorf("err = %v; want the result code", err)
+	}
+	// It was read before it was called a rejection, and not sent again.
+	if srv.count("sendTransaction") != 1 || srv.count("getTransaction") != 1 {
+		t.Errorf("send %d, read %d", srv.count("sendTransaction"), srv.count("getTransaction"))
+	}
+}
+
+func TestSubmitARefusalWhileTheWindowIsOpenIsNotARejection(t *testing.T) {
+	// Recorded: another transaction took the sequence number (TxBadSeq) and this one is not found.
+	// A transaction that had been applied would be refused the same way, and the RPC may not have
+	// ingested its ledger yet: while the window is open nobody can say it will never land.
+	f := loadFixture(t, "submit_bad_seq")
+	srv := replay(t, f, nil)
+	c, _ := submitClient(t, srv, nil)
+	hash, err := c.Submit(bg, f.signed(t))
+	isAmbiguous(t, err, f.Hash)
+	if hash != "" || srv.count("sendTransaction") != 1 {
+		t.Errorf("hash %q, sent %d times", hash, srv.count("sendTransaction"))
+	}
+}
+
+func TestSubmitTheWindowBoundaryDecidesWhetherARefusalIsFinal(t *testing.T) {
+	f := loadFixture(t, "submit_bad_seq")
+	max := maxLedgerOf(t, f)
+	for name, c := range map[string]struct {
+		latest uint32
+		final  bool
+	}{
+		"two ledgers before the end":     {max - 2, false},
+		"the last ledger that may count": {max - 1, true},
+		"past the end":                   {max + 100, true},
+		"an RPC that says nothing":       {0, false},
+	} {
+		srv := replay(t, f, map[string]func() answer{"getTransaction": notFoundAt(c.latest)})
+		cl, _ := submitClient(t, srv, nil)
+		_, err := cl.Submit(bg, f.signed(t))
+		if c.final && !errors.Is(err, chain.ErrRejected) || !c.final && !errors.Is(err, chain.ErrAmbiguous) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestSubmitATransactionThatWasNeverTakenAndWhoseWindowClosedExpired(t *testing.T) {
+	f := loadFixture(t, "submit_ok")
+	max := maxLedgerOf(t, f)
+	srv := replay(t, f, map[string]func() answer{"sendTransaction": sends(f, "TRY_AGAIN_LATER"), "getTransaction": notFoundAt(max + 5)})
+	c, _ := submitClient(t, srv, nil)
+	_, err := c.Submit(bg, f.signed(t))
+	if !errors.Is(err, chain.ErrRejected) || errors.Is(err, chain.ErrAmbiguous) {
+		t.Fatalf("err = %v", err)
+	}
+	if srv.count("sendTransaction") != 1 {
+		t.Errorf("sent %d times: nothing can be included after the window", srv.count("sendTransaction"))
+	}
+}
+
+func TestSubmitAMalformedTransactionIsRejectedWhileTheWindowIsOpen(t *testing.T) {
+	f := loadFixture(t, "submit_bad_seq")
+	result := func(code xdr.TransactionResultCode) string {
+		r := xdr.TransactionResult{Result: xdr.TransactionResultResult{Code: code}}
+		s, err := xdr.MarshalBase64(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	refusal := func(code xdr.TransactionResultCode) answerFn {
+		return func() answer {
+			return answer{result: map[string]any{"status": "ERROR", "hash": f.Hash, "errorResultXdr": result(code), "latestLedger": 1}}
+		}
+	}
+	for name, c := range map[string]struct {
+		code  xdr.TransactionResultCode
+		final bool
+	}{
+		"malformed":         {xdr.TransactionResultCodeTxMalformed, true},
+		"missing operation": {xdr.TransactionResultCodeTxMissingOperation, true},
+		"not supported":     {xdr.TransactionResultCodeTxNotSupported, true},
+		"bad sequence":      {xdr.TransactionResultCodeTxBadSeq, false},
+		"too late":          {xdr.TransactionResultCodeTxTooLate, false},
+		"bad auth":          {xdr.TransactionResultCodeTxBadAuth, false},
+		"insufficient fee":  {xdr.TransactionResultCodeTxInsufficientFee, false},
+	} {
+		srv := replay(t, f, map[string]func() answer{"sendTransaction": refusal(c.code), "getTransaction": notFound()})
+		cl, _ := submitClient(t, srv, nil)
+		_, err := cl.Submit(bg, f.signed(t))
+		if c.final && !errors.Is(err, chain.ErrRejected) || !c.final && !errors.Is(err, chain.ErrAmbiguous) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
 
 func TestSubmitWhenTheNetworkNeverAnswersTheResultIsAmbiguousWithTheHash(t *testing.T) {
 	f := loadFixture(t, "submit_ok")
@@ -255,7 +355,7 @@ func TestSubmitATransactionThatLandedAndFailedWasStillSubmitted(t *testing.T) {
 	}
 }
 
-func TestSubmitAnErrorIsOnlyARejectionWhenNothingIsInDoubt(t *testing.T) {
+func TestSubmitAnErrorIsOnlyARejectionWithProof(t *testing.T) {
 	f := loadFixture(t, "submit_bad_seq")
 	refusal := func() answer {
 		m := map[string]any{}
@@ -275,7 +375,11 @@ func TestSubmitAnErrorIsOnlyARejectionWhenNothingIsInDoubt(t *testing.T) {
 		_, err := c.Submit(bg, f.signed(t))
 		isAmbiguous(t, err, f.Hash)
 	})
-	t.Run("an earlier attempt got no answer: ambiguous", func(t *testing.T) {
+	t.Run("a malformed verdict after an attempt that got no answer: ambiguous", func(t *testing.T) {
+		malformedResult, err := xdr.MarshalBase64(xdr.TransactionResult{Result: xdr.TransactionResultResult{Code: xdr.TransactionResultCodeTxMalformed}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		var mu sync.Mutex
 		n := 0
 		srv := replay(t, f, map[string]func() answer{
@@ -286,20 +390,20 @@ func TestSubmitAnErrorIsOnlyARejectionWhenNothingIsInDoubt(t *testing.T) {
 				if n == 1 {
 					return answer{status: 500, err: "x"}
 				}
-				return refusal()
+				return answer{result: map[string]any{"status": "ERROR", "hash": f.Hash, "errorResultXdr": malformedResult, "latestLedger": 1}}
 			},
 			"getTransaction": notFound(),
 		})
 		c, _ := submitClient(t, srv, nil)
-		_, err := c.Submit(bg, f.signed(t))
+		_, err = c.Submit(bg, f.signed(t))
 		isAmbiguous(t, err, f.Hash)
 	})
-	t.Run("a result that cannot be read is still a rejection, with no code to show", func(t *testing.T) {
+	t.Run("a result that cannot be read, once the window closed, is a rejection with no code to show", func(t *testing.T) {
 		srv := replay(t, f, map[string]func() answer{
 			"sendTransaction": func() answer {
 				return answer{result: map[string]any{"status": "ERROR", "hash": f.Hash, "errorResultXdr": "not xdr", "latestLedger": 1}}
 			},
-			"getTransaction": notFound(),
+			"getTransaction": notFoundAt(maxLedgerOf(t, f) + 1),
 		})
 		c, _ := submitClient(t, srv, nil)
 		_, err := c.Submit(bg, f.signed(t))
@@ -496,7 +600,7 @@ func ownTransaction(t testing.TB, kp *keypair.Full) (chain.Signed, chain.TxHash)
 		IncrementSequenceNum: true,
 		Operations:           []txnbuild.Operation{transferOp(in)},
 		BaseFee:              1000,
-		Preconditions:        txnbuild.Preconditions{TimeBounds: txnbuild.NewInfiniteTimeout()},
+		Preconditions:        txnbuild.Preconditions{TimeBounds: txnbuild.NewInfiniteTimeout(), LedgerBounds: &txnbuild.LedgerBounds{MaxLedger: 1000}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -689,6 +793,7 @@ func TestRPCClientRefusesWhatIsNotAnAnswer(t *testing.T) {
 	huge := strings.Repeat("a", maxResponseBytes+10)
 	for name, ans := range map[string]answerFn{
 		"a result that is a string": func() answer { return answer{result: "nope"} },
+		"a literal null result":     func() answer { return answer{raw: `{"jsonrpc":"2.0","id":1,"result":null}`} },
 		"a null result":             func() answer { return answer{result: nil} },
 		"an HTTP error":             func() answer { return answer{status: 502, err: "bad gateway"} },
 		"an error object":           func() answer { return answer{err: "x"} },
@@ -705,5 +810,86 @@ func TestRPCClientRefusesWhatIsNotAnAnswer(t *testing.T) {
 				t.Errorf("err = %v", err)
 			}
 		})
+	}
+}
+
+func TestSubmitRefusesATransactionWithNoLastLedger(t *testing.T) {
+	kp := keypair.MustRandom()
+	in := input{source: kp.Address(), payee: keypair.MustRandom().Address(), amount: 1000, contract: TestnetAssetContract(t)}
+	for name, pre := range map[string]txnbuild.Preconditions{
+		"time bounds only":     {TimeBounds: txnbuild.NewInfiniteTimeout()},
+		"a ledger lower bound": {TimeBounds: txnbuild.NewInfiniteTimeout(), LedgerBounds: &txnbuild.LedgerBounds{MinLedger: 5}},
+	} {
+		tx, err := txnbuild.NewTransaction(txnbuild.TransactionParams{
+			SourceAccount: &txnbuild.SimpleAccount{AccountID: kp.Address(), Sequence: 7}, IncrementSequenceNum: true,
+			Operations: []txnbuild.Operation{transferOp(in)}, BaseFee: 1000, Preconditions: pre,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash, _ := tx.Hash(network.TestNetworkPassphrase)
+		data, err := kp.Sign(hash[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := tx.MarshalBinary()
+		signed := chain.Signed{Payload: payload, Signatures: []chain.Signature{{Account: chain.Account{Network: kernel.StellarTestnet, Address: kp.Address()}, Data: data}}}
+		f := loadFixture(t, "submit_ok")
+		srv := replay(t, f, nil)
+		c, _ := submitClient(t, srv, nil)
+		base := srv.total()
+		if _, err := c.Submit(bg, signed); !errors.Is(err, chain.ErrRejected) || !strings.Contains(err.Error(), "last ledger") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if srv.total() != base {
+			t.Errorf("%s: a call was made", name)
+		}
+	}
+}
+
+func TestTheRPCClientDoesNotFollowRedirectsAndLeavesACallersClientAlone(t *testing.T) {
+	f := loadFixture(t, "submit_ok")
+	other := replay(t, f, nil) // where a redirect would send the signed transaction
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirector.Close)
+	mine := &http.Client{Timeout: 5 * time.Second}
+	_, err := New(bg, Config{RPCURL: redirector.URL, Passphrase: network.TestNetworkPassphrase, HTTPClient: mine})
+	if !errors.Is(err, chain.ErrUnavailable) {
+		t.Errorf("err = %v", err)
+	}
+	if other.total() != 0 {
+		t.Errorf("the redirect was followed: %d calls reached the other host", other.total())
+	}
+	if mine.CheckRedirect != nil {
+		t.Error("the caller's HTTP client was changed")
+	}
+}
+
+func TestSeenClosedIsExactAboutTheLastLedger(t *testing.T) {
+	for name, c := range map[string]struct {
+		s      seen
+		max    uint32
+		closed bool
+	}{
+		"the next ledger is the last allowed": {seen{latest: 99}, 100, true},
+		"one more ledger is still allowed":    {seen{latest: 98}, 100, false},
+		"past the end":                        {seen{latest: 500}, 100, true},
+		"found is never closed":               {seen{found: true, latest: 500}, 100, false},
+		"an RPC that reports no ledger":       {seen{latest: 0}, 1, false},
+		"no bound":                            {seen{latest: 500}, 0, false},
+	} {
+		if got := c.s.closed(c.max); got != c.closed {
+			t.Errorf("%s: closed = %v", name, got)
+		}
+	}
+}
+
+func TestANullResultIsNotAnAnswerToGetNetwork(t *testing.T) {
+	f := loadFixture(t, "native_ok")
+	srv := replay(t, f, map[string]func() answer{"getNetwork": func() answer { return answer{raw: `{"jsonrpc":"2.0","id":1,"result":null}`} }})
+	if _, err := New(bg, Config{RPCURL: srv.URL, Passphrase: network.TestNetworkPassphrase}); !errors.Is(err, chain.ErrUnavailable) || errors.Is(err, ErrNotTestnet) {
+		t.Errorf("err = %v; a broken endpoint is not a mainnet one", err)
 	}
 }
