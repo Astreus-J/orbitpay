@@ -1,0 +1,42 @@
+{
+  "amount": 50000000,
+  "asset": "native",
+  "calls": {
+    "getNetwork": {
+      "passphrase": "Test SDF Network ; September 2015",
+      "protocolVersion": 30
+    }
+  },
+  "hash": "ed260be739376e9355d95970c919fe08cc891ca8d495bd2b94d32c964d3f57ed",
+  "outcome": "chain: transaction rejected: the network did not accept it (TxTooLate) and its ledger window has closed",
+  "payee": "GCU3NYLGY66AAE6CMHJPXNUH35TQ33RCITHOQEB55IC3OXUPY3IPWIOE",
+  "payload": "AAAAAgAAAABKL3KtHsayDrVGVZQ/gaYew9GLuDbPB+3KCxffBGiQoQAAMa0AYDg2AAAAAgAAAAIAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAGA4OwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAGAAAAAAAAAAB15KLcsJwPM/q9+uf9O9NUEpVqLl5/JtFDqLIQrTRzmEAAAAIdHJhbnNmZXIAAAADAAAAEgAAAAAAAAAASi9yrR7Gsg61RlWUP4GmHsPRi7g2zwftygsX3wRokKEAAAASAAAAAAAAAACptuFmx7wAE8Jh0vu2h99nDe4iRM7oED3qBbdej8bQ+wAAAAoAAAAAAAAAAAAAAAAC+vCAAAAAAQAAAAAAAAAAAAAAAdeSi3LCcDzP6vfrn/TvTVBKVai5efybRQ6iyEK00c5hAAAACHRyYW5zZmVyAAAAAwAAABIAAAAAAAAAAEovcq0exrIOtUZVlD+Bph7D0Yu4Ns8H7coLF98EaJChAAAAEgAAAAAAAAAAqbbhZse8ABPCYdL7toffZw3uIkTO6BA96gW3Xo/G0PsAAAAKAAAAAAAAAAAAAAAAAvrwgAAAAAAAAAABAAAAAAAAAAEAAAAGAAAAAdeSi3LCcDzP6vfrn/TvTVBKVai5efybRQ6iyEK00c5hAAAAFAAAAAEAAAACAAAAAAAAAABKL3KtHsayDrVGVZQ/gaYew9GLuDbPB+3KCxffBGiQoQAAAAAAAAAAqbbhZse8ABPCYdL7toffZw3uIkTO6BA96gW3Xo/G0PsAAzCEAAABIAAAASAAAAAAAAAtxQAAAAA=",
+  "recorded": "2026-12-18T00:15:24Z",
+  "returned": "",
+  "scenario": "submit_too_late",
+  "sequences": {
+    "getTransaction": [
+      {
+        "latestLedger": 6305853,
+        "ledger": 0,
+        "status": "NOT_FOUND",
+        "txHash": "ed260be739376e9355d95970c919fe08cc891ca8d495bd2b94d32c964d3f57ed"
+      }
+    ],
+    "sendTransaction": [
+      {
+        "errorResultXdr": "AAAAAAAALin////9AAAAAA==",
+        "hash": "ed260be739376e9355d95970c919fe08cc891ca8d495bd2b94d32c964d3f57ed",
+        "latestLedger": 6305853,
+        "status": "ERROR"
+      }
+    ]
+  },
+  "signatures": [
+    {
+      "account": "GBFC64VND3DLEDVVIZKZIP4BUYPMHUMLXA3M6B7NZIFRPXYENCIKDB5O",
+      "data": "PZ3FXxyjzYY0bP3wR/SXR1mSJDqS88gdJaMDHcsc5taFAw/i9uxjY+wW8xpWhke+kWP2xP7Axu87Z9JX7qkEAA=="
+    }
+  ],
+  "source": "GBFC64VND3DLEDVVIZKZIP4BUYPMHUMLXA3M6B7NZIFRPXYENCIKDB5O"
+}

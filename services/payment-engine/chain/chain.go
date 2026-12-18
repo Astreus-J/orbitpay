@@ -38,7 +38,10 @@ type Client interface {
 	// so it is returned even when the outcome is not: ErrAmbiguous means the transaction may or
 	// may not be on the chain, and the caller must read it by hash before doing anything else.
 	// ErrRejected means it was definitively not accepted. Submitting the same transaction again
-	// is safe: it is one transaction.
+	// is safe: it is one transaction. A context that ends after the transaction may have been sent
+	// is ErrAmbiguous, not the context's error (the one place this port departs from the rule
+	// above): the transaction may be on its way, and a caller that took it for "never sent" could
+	// build a second payment.
 	Submit(ctx context.Context, tx Signed) (TxHash, error)
 
 	// Get reads a transaction by hash. A hash the chain does not know is StatusNotFound, not an
