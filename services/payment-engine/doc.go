@@ -12,6 +12,9 @@
 // (docs/architecture/modules.md). Invalid input yields typed errors (*ValidationError and
 // the sentinel errors in errors.go), never a panic.
 //
-// Not here yet, on purpose: idempotency keys (E02-05), the PostgreSQL store and state
-// compare-and-set (E02-03, E02-06), policy evaluation and execution (EPIC-06, E02-10).
+// The Executor (executor.go) drives an intent through authorize, prepare, sign, submit and track
+// using the ports in execution.go and the chain and signer ports.
+//
+// Not here yet, on purpose: policy evaluation (EPIC-06), the durable EvidenceRecorder (E10-01),
+// the per-intent execution lock (E02-12), cross-chain routes.
 package paymentengine
