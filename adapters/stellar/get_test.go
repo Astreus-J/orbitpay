@@ -287,6 +287,7 @@ func TestGetGivesNoFactsForATransactionThatIsNotExactlyOneTransfer(t *testing.T)
 		"a contract payee":               build(t, a, transfer(native, "transfer", accountVal(a), contractVal(native), i128(10))),
 		"a contract payer":               build(t, a, transfer(native, "transfer", contractVal(native), accountVal(b), i128(10))),
 		"an amount above int64":          build(t, a, transfer(native, "transfer", accountVal(a), accountVal(b), xdr.ScVal{Type: xdr.ScValTypeScvI128, I128: &xdr.Int128Parts{Hi: 0, Lo: xdr.Uint64(math.MaxInt64) + 1}})),
+		"an amount of zero":              build(t, a, transfer(native, "transfer", accountVal(a), accountVal(b), i128(0))),
 		"an amount above 2^64":           build(t, a, transfer(native, "transfer", accountVal(a), accountVal(b), xdr.ScVal{Type: xdr.ScValTypeScvI128, I128: &xdr.Int128Parts{Hi: 1, Lo: 5}})),
 		"a negative amount":              build(t, a, transfer(native, "transfer", accountVal(a), accountVal(b), xdr.ScVal{Type: xdr.ScValTypeScvI128, I128: &xdr.Int128Parts{Hi: -1, Lo: xdr.Uint64(math.MaxUint64)}})),
 		"an amount that is not a number": build(t, a, transfer(native, "transfer", accountVal(a), accountVal(b), xdr.ScVal{Type: xdr.ScValTypeScvBool, B: new(bool)})),
@@ -368,7 +369,7 @@ func TestGetDoesNotBelieveAnAnswerThatDoesNotHoldTogether(t *testing.T) {
 		"no result":                           with(func(m map[string]any) { delete(m, "resultXdr") }),
 		"a result that is not XDR":            with(func(m map[string]any) { m["resultXdr"] = "not xdr" }),
 		"no ledger":                           with(func(m map[string]any) { m["ledger"] = 0 }),
-		"a ledger the network has not closed": with(func(m map[string]any) { m["ledger"] = 106 }),
+		"a ledger the network has not closed": with(func(m map[string]any) { m["ledger"] = 107 }),
 		"a status nobody knows":               with(func(m map[string]any) { m["status"] = "PENDING" }),
 		"no status":                           with(func(m map[string]any) { delete(m, "status") }),
 	} {
@@ -521,9 +522,15 @@ func TestFinalityDoesNotBelieveWhatDoesNotHoldTogether(t *testing.T) {
 	other := build(t, a, transfer(TestnetAssetContract(t), "transfer", accountVal(a), accountVal(b), i128(11)))
 	for name, mod := range map[string]func(map[string]any){
 		"no ledger":                           func(m map[string]any) { m["ledger"] = 0 },
-		"a ledger the network has not closed": func(m map[string]any) { m["ledger"] = 106 },
+		"a ledger the network has not closed": func(m map[string]any) { m["ledger"] = 107 },
 		"another hash":                        func(m map[string]any) { m["txHash"] = other.hash },
-		"a status nobody knows":               func(m map[string]any) { m["status"] = "PENDING" },
+		"no envelope":                         func(m map[string]any) { delete(m, "envelopeXdr") },
+		"the envelope of another transaction": func(m map[string]any) { m["envelopeXdr"] = other.envelope },
+		"no result":                           func(m map[string]any) { delete(m, "resultXdr") },
+		"a failing result under SUCCESS": func(m map[string]any) {
+			m["resultXdr"] = resultXDR(t, xdr.TransactionResultCodeTxFailed, opResult(xdr.InvokeHostFunctionResultCodeInvokeHostFunctionTrapped))
+		},
+		"a status nobody knows": func(m map[string]any) { m["status"] = "PENDING" },
 	} {
 		m := chainAnswer(tx, "SUCCESS", succeeded(t))
 		mod(m)
@@ -541,4 +548,36 @@ func TestFinalityDoesNotBelieveWhatDoesNotHoldTogether(t *testing.T) {
 	if _, err := connect(t, srv).Finality(ctx, chain.TxHash(tx.hash)); !errors.Is(err, context.Canceled) {
 		t.Errorf("a cancelled context: err = %v", err)
 	}
+}
+
+func TestAnAnswerReadAsTheNewestLedgerClosedIsNotRefused(t *testing.T) {
+	// The RPC ingests one ledger at a time: read between two, the newest transaction can show the
+	// ledger after the latest one it reports. One ahead is the race; two is not.
+	a, b := keypair.MustRandom().Address(), keypair.MustRandom().Address()
+	tx := build(t, a, transfer(TestnetAssetContract(t), "transfer", accountVal(a), accountVal(b), i128(10)))
+	m := chainAnswer(tx, "SUCCESS", succeeded(t))
+	m["ledger"] = 106
+	cl := answers(t, m)
+	res, err := cl.Get(bg, chain.TxHash(tx.hash))
+	if err != nil || res.Status != chain.StatusSucceeded || res.Ledger != 106 {
+		t.Fatalf("Get: %+v, %v", res, err)
+	}
+	fin, err := cl.Finality(bg, chain.TxHash(tx.hash))
+	if err != nil || !fin.Final || fin.Ledger != 106 || fin.Latest < fin.Ledger {
+		t.Errorf("Finality: %+v, %v; latest must not be behind the transaction's ledger", fin, err)
+	}
+}
+
+func TestANotFoundAnswerAboutAnotherHashIsNeverProofThatAWindowClosed(t *testing.T) {
+	// Submit read the hash after a refusal; an answer about a different transaction must leave the
+	// result ambiguous, whatever latest ledger it carries.
+	f := loadFixture(t, "submit_bad_seq")
+	other := strings.Repeat("a", 64)
+	late := func() answer {
+		return answer{result: map[string]any{"status": "NOT_FOUND", "txHash": other, "latestLedger": maxLedgerOf(t, f) + 50}}
+	}
+	srv := replay(t, f, map[string]func() answer{"getTransaction": late})
+	c, _ := submitClient(t, srv, nil)
+	_, err := c.Submit(bg, f.signed(t))
+	isAmbiguous(t, err, f.Hash)
 }

@@ -57,8 +57,9 @@ func (c *Client) Get(ctx context.Context, hash chain.TxHash) (chain.TxResult, er
 
 // Finality implements chain.Client. A ledger the network has closed is final on Stellar (nothing
 // closes after it that could undo it), so a transaction is final as soon as a ledger includes it,
-// whether it succeeded or failed: the answer says where the transaction is, not what it did. A
-// transaction that is not found is not final, and neither is one the RPC says nothing about.
+// whether it succeeded or failed: the answer says where the transaction is, not what it did. The
+// answer is held to the same checks as Get's (the envelope hashes to the hash asked for, the result
+// agrees with the status). A transaction that is not found is not final.
 func (c *Client) Finality(ctx context.Context, hash chain.TxHash) (chain.FinalityResult, error) {
 	got, err := c.read(ctx, hash)
 	if err != nil {
@@ -68,10 +69,11 @@ func (c *Client) Finality(ctx context.Context, hash chain.TxHash) (chain.Finalit
 	case protocol.TransactionStatusNotFound:
 		return chain.FinalityResult{Latest: uint64(got.LatestLedger)}, nil
 	case protocol.TransactionStatusSuccess, protocol.TransactionStatusFailed:
-		if got.Ledger == 0 || got.Ledger > got.LatestLedger {
-			return chain.FinalityResult{}, fmt.Errorf("%w: the transaction's ledger is not a ledger the network has closed", chain.ErrUnavailable)
+		// Final on the same proof Get asks for, not on the RPC's say-so.
+		if _, _, err := c.verified(hash, got); err != nil {
+			return chain.FinalityResult{}, err
 		}
-		return chain.FinalityResult{Final: true, Ledger: uint64(got.Ledger), Latest: uint64(got.LatestLedger)}, nil
+		return chain.FinalityResult{Final: true, Ledger: uint64(got.Ledger), Latest: max(uint64(got.LatestLedger), uint64(got.Ledger))}, nil
 	}
 	return chain.FinalityResult{}, fmt.Errorf("%w: getTransaction gave a status this adapter does not know", chain.ErrUnavailable)
 }
@@ -96,12 +98,18 @@ func (c *Client) read(ctx context.Context, hash chain.TxHash) (protocol.GetTrans
 	return got, nil
 }
 
-// recorded builds the result of a transaction that is in a ledger.
-func (c *Client) recorded(hash chain.TxHash, got protocol.GetTransactionResponse) (chain.TxResult, error) {
-	bad := func(why string) (chain.TxResult, error) {
-		return chain.TxResult{}, fmt.Errorf("%w: %s", chain.ErrUnavailable, why)
+// maxLedgerLead is how far past the RPC's latest ledger a transaction's ledger may be: the RPC
+// ingests one ledger at a time, so an answer read between two of them can show the newest one.
+const maxLedgerLead = 1
+
+// verified checks the answer about a transaction that is in a ledger and returns what it carries:
+// the ledger is a real one, the envelope hashes to the hash asked for, the result is readable and
+// agrees with the status. It is what Get and Finality both rest on.
+func (c *Client) verified(hash chain.TxHash, got protocol.GetTransactionResponse) (xdr.TransactionEnvelope, xdr.TransactionResult, error) {
+	bad := func(why string) (xdr.TransactionEnvelope, xdr.TransactionResult, error) {
+		return xdr.TransactionEnvelope{}, xdr.TransactionResult{}, fmt.Errorf("%w: %s", chain.ErrUnavailable, why)
 	}
-	if got.Ledger == 0 || got.Ledger > got.LatestLedger {
+	if got.Ledger == 0 || uint64(got.Ledger) > uint64(got.LatestLedger)+maxLedgerLead {
 		return bad("the transaction's ledger is not a ledger the network has closed")
 	}
 	var env xdr.TransactionEnvelope
@@ -115,13 +123,26 @@ func (c *Client) recorded(hash chain.TxHash, got protocol.GetTransactionResponse
 	if got.ResultXDR == "" || xdr.SafeUnmarshalBase64(got.ResultXDR, &res) != nil {
 		return bad("the answer carries no readable result")
 	}
-	// A fee-bump transaction reports its inner transaction's success under its own code.
-	succeeded := res.Result.Code == xdr.TransactionResultCodeTxSuccess || res.Result.Code == xdr.TransactionResultCodeTxFeeBumpInnerSuccess
-	if succeeded != (got.Status == protocol.TransactionStatusSuccess) {
+	if resultSucceeded(res) != (got.Status == protocol.TransactionStatusSuccess) {
 		return bad("the status and the result disagree")
 	}
+	return env, res, nil
+}
+
+// resultSucceeded reports whether a result is a success. A fee-bump transaction reports its inner
+// transaction's success under its own code.
+func resultSucceeded(res xdr.TransactionResult) bool {
+	return res.Result.Code == xdr.TransactionResultCodeTxSuccess || res.Result.Code == xdr.TransactionResultCodeTxFeeBumpInnerSuccess
+}
+
+// recorded builds the result of a transaction that is in a ledger.
+func (c *Client) recorded(hash chain.TxHash, got protocol.GetTransactionResponse) (chain.TxResult, error) {
+	env, res, err := c.verified(hash, got)
+	if err != nil {
+		return chain.TxResult{}, err
+	}
 	out := chain.TxResult{Hash: hash, Status: chain.StatusFailed, Ledger: uint64(got.Ledger), Raw: rawEvidence(got)}
-	if succeeded {
+	if resultSucceeded(res) {
 		out.Status = chain.StatusSucceeded
 	} else {
 		out.Reason = failureReason(res)
@@ -165,7 +186,7 @@ func (c *Client) facts(env xdr.TransactionEnvelope) (source, payee chain.Account
 	from, okFrom := scAccount(call.Args[0])
 	to, okTo := scAccount(call.Args[1])
 	v := call.Args[2]
-	if asset.IsZero() || !okFrom || !okTo || v.Type != xdr.ScValTypeScvI128 || v.I128 == nil || v.I128.Hi != 0 || v.I128.Lo > math.MaxInt64 {
+	if asset.IsZero() || !okFrom || !okTo || v.Type != xdr.ScValTypeScvI128 || v.I128 == nil || v.I128.Hi != 0 || v.I128.Lo == 0 || v.I128.Lo > math.MaxInt64 {
 		return
 	}
 	money, err := kernel.NewMoney(asset, int64(v.I128.Lo)) //nolint:gosec // bounded by the check above
