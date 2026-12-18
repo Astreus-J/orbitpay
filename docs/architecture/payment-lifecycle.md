@@ -49,6 +49,21 @@ Rejected by the code and covered by tests: skipping authorization, `SUBMITTED �
 | → `VERIFIED` | settlement verifier only | any other module |
 | → `FAILED` | any module, with a reason | — |
 
+## The executor (E02-10)
+
+`Executor.Run(intent)` in `services/payment-engine` drives a single-chain intent through authorize, prepare, sign, submit and track, using ports: `PolicyDecider`, `signer.Signer`, `chain.Client` (one per network), `ProtocolAdapter` and `EvidenceRecorder`. Cross-chain intents are refused (`ErrCrossChainNotDriven`) until their adapters exist.
+
+| State | What a run does |
+|---|---|
+| `REQUESTED` | Expired: `FAILED expired`. Asks the policy: approve → `AUTHORIZED`; block → `FAILED policy_blocked` (nothing is prepared or signed); review → stops, `WaitReview`. A policy that errors or answers with a non-decision never approves; the intent stays `REQUESTED`. |
+| `AUTHORIZED` | If a submission is recorded, sends it. Otherwise: protocol check (`FAILED protocol_refused`), prepare (a refusal by the chain is `FAILED prepare_failed`; the chain being down is an error and a retry), sign (`FAILED signer_refused` when the signer refuses or answers for another account; a signer that is down is a retry), **record the signed transaction**, then submit. Accepted → `SUBMITTED`. Ambiguous → evidence, then `SUBMITTED`. Rejected → `FAILED submit_rejected`. |
+| `SUBMITTED` | Reads the hash. Failed on chain → `FAILED chain_failed`. Succeeded but not the payment asked for (payer, payee, amount, reference) → `FAILED result_mismatch`. Succeeded and final → `SOURCE_CHAIN_CONFIRMED`; not final yet → `WaitChain`. Not found: written off (`FAILED not_included`) only when the chain's latest ledger is past the transaction's last valid ledger, otherwise `WaitChain`. |
+| `SOURCE_CHAIN_CONFIRMED`, terminal | Nothing: settlement takes over. The executor never moves an intent to `VERIFIED`. |
+
+Resumable by construction. A run keeps nothing in memory: it reads the intent, does what the state calls for, and every move is a compare-and-set (a run that loses a race reads the winner's state and goes on). The signed transaction is recorded **before** it is sent and is the only one ever sent for the intent; a run that starts again finds it and sends the same transaction (the network counts it once), and nothing is rebuilt or re-signed once it exists. Before it exists nothing has been sent, so building again is safe. Evidence that cannot be recorded stops the step before it acts. A test kills the process at every dependency call of a full run, before and after the call takes effect, and checks that the payment is made exactly once, the state sequence is `AUTHORIZED, SUBMITTED, SOURCE_CHAIN_CONFIRMED` and one submission is recorded.
+
+Two things differ from the table above, on purpose and until settlement exists (EPIC-10): the executor, not settlement, moves `SUBMITTED → SOURCE_CHAIN_CONFIRMED` (from the chain's own result, matched to the intent, never from an adapter's claim; the actor in the audit event is `system:payment-engine`), and the evidence it records is what the settlement module will read. Concurrent runs for one intent never pay twice (the first recorded submission wins) but repeat work; the per-intent lock is E02-12. The signer is shown the prepared payload; the executor cannot read it (that is the adapter's format), so what the chain client builds is trusted to be what was asked and is checked afterwards, against the result.
+
 ## Chain notes
 
 - **Stellar.** A submit returns an acknowledgement, not a result. The final result is read back by transaction hash. Stellar ledgers close on a short cadence and a closed ledger is final, so `SOURCE_CHAIN_CONFIRMED` is a read of a finalized, successful result rather than a number of confirmations. The verifier must also match the result to the intent (operation, destination, asset, amount); a successful but different transaction is not a confirmation.
