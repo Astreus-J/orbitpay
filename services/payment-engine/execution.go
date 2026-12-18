@@ -90,6 +90,11 @@ const (
 	ObservationResultMismatch = "result_mismatch"
 	// ObservationNotIncluded: the transaction's window closed and the chain never had it.
 	ObservationNotIncluded = "not_included"
+	// ObservationRejectedButHeld: the network said it rejected the transaction and holds it.
+	ObservationRejectedButHeld = "rejected_but_held"
+	// ObservationSentAfterFailure: a transaction was sent for an intent that another run had
+	// failed in the meantime. The payment may land; a person must look.
+	ObservationSentAfterFailure = "sent_after_failure"
 )
 
 // Observation is something the chain said about an intent's transaction, kept as evidence. Raw is

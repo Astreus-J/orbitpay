@@ -86,11 +86,11 @@ func (s *mockSigner) sign(req signer.Request) (chain.Signature, error) {
 	s.calls++
 	err, account, hook := s.err, s.account, s.onSign
 	s.mu.Unlock()
-	if err != nil {
-		return chain.Signature{}, err
-	}
 	if hook != nil {
 		hook()
+	}
+	if err != nil {
+		return chain.Signature{}, err
 	}
 	sum := sha256.Sum256(req.Payload)
 	sig := mockchain.Sign(chain.Prepared{Hash: chain.TxHash(hex.EncodeToString(sum[:]))}, req.Account)
@@ -207,6 +207,10 @@ type cChain struct {
 	submitHash chain.TxHash
 	// prepareErr, when set, is what Prepare answers instead of calling the chain.
 	prepareErr error
+	// rejectAfterSend, when set, is what Submit answers after the chain took the transaction.
+	rejectAfterSend error
+	// afterSubmit, when set, runs once after a Submit reached the chain.
+	afterSubmit func()
 }
 
 func (x *cChain) Prepare(ctx context.Context, r chain.PrepareRequest) (chain.Prepared, error) {
@@ -226,6 +230,13 @@ func (x *cChain) Submit(ctx context.Context, s chain.Signed) (chain.TxHash, erro
 		h, err := x.Client.Submit(ctx, s)
 		if x.submitHash != "" {
 			h = x.submitHash
+		}
+		if hook := x.afterSubmit; hook != nil {
+			x.afterSubmit = nil
+			hook()
+		}
+		if x.rejectAfterSend != nil {
+			return "", x.rejectAfterSend
 		}
 		return h, err
 	})
@@ -1301,5 +1312,160 @@ func TestATransactionTheChainSaysIsPendingIsNotFailedForANeverLanding(t *testing
 	res := r.mustRun(in.ID())
 	if res.Intent.State() != lifecycle.Submitted || res.Wait != WaitChain {
 		t.Errorf("state %v, wait %q: only a transaction the chain does not know can be written off", res.Intent.State(), res.Wait)
+	}
+}
+
+func TestAPaymentThatLandedInTheLastLedgerOfTheWindowIsNotWrittenOff(t *testing.T) {
+	r := newRig(t)
+	in := r.newIntent()
+	r.mustRun(in.ID())
+	sub, _, _ := r.ev.Submission(bg, in.ID())
+	r.mock.Close() // it lands
+	r.advanceTo(sub.ValidUntil + 2)
+	// The first read was made before the chain had ingested the ledger it landed in: it says not
+	// found, and by the time finality is read the window is past.
+	r.mock.Inject(mockchain.OpGet, mockchain.Fault{Kind: mockchain.WrongResult, Times: 1,
+		LieTx: func(x chain.TxResult) chain.TxResult {
+			return chain.TxResult{Hash: x.Hash, Status: chain.StatusNotFound}
+		}})
+	res := r.mustRun(in.ID())
+	if res.Intent.State() != lifecycle.Submitted || res.Wait != WaitChain {
+		t.Fatalf("state %v, wait %q: a payment that landed was written off", res.Intent.State(), res.Wait)
+	}
+	if got := r.ev.kinds(in.ID()); slices.Contains(got, ObservationNotIncluded) {
+		t.Errorf("evidence = %v", got)
+	}
+	if res := r.mustRun(in.ID()); res.Intent.State() != lifecycle.SourceChainConfirmed || r.balance(bob) != ten {
+		t.Errorf("state %v, payee %d", res.Intent.State(), r.balance(bob))
+	}
+}
+
+func TestARejectionIsOnlyAFailureIfTheChainDoesNotHoldTheTransaction(t *testing.T) {
+	for _, rejection := range []error{chain.ErrRejected, chain.ErrInvalidRequest} {
+		t.Run(rejection.Error()+" and the chain holds it", func(t *testing.T) {
+			r := newRig(t)
+			r.chain.rejectAfterSend = rejection
+			in := r.newIntent()
+			res := r.mustRun(in.ID())
+			if res.Intent.State() != lifecycle.Submitted {
+				t.Fatalf("state %v: the chain has the payment", res.Intent.State())
+			}
+			if got := r.ev.kinds(in.ID()); !slices.Contains(got, ObservationRejectedButHeld) {
+				t.Errorf("evidence = %v", got)
+			}
+			r.chain.rejectAfterSend = nil
+			r.mock.Close()
+			if res := r.mustRun(in.ID()); res.Intent.State() != lifecycle.SourceChainConfirmed || r.balance(bob) != ten {
+				t.Errorf("state %v, payee %d", res.Intent.State(), r.balance(bob))
+			}
+		})
+		t.Run(rejection.Error()+" and the chain does not", func(t *testing.T) {
+			r := newRig(t)
+			r.chain.submitErr = rejection
+			in := r.newIntent()
+			res := r.mustRun(in.ID())
+			if res.Intent.State() != lifecycle.Failed {
+				t.Fatalf("state %v", res.Intent.State())
+			}
+			if got := r.store.reasons(); got[len(got)-1] != ReasonSubmitRejected {
+				t.Errorf("reasons = %v", got)
+			}
+		})
+	}
+	t.Run("the hash cannot be read", func(t *testing.T) {
+		r := newRig(t)
+		r.chain.submitErr = chain.ErrRejected
+		r.mock.Inject(mockchain.OpGet, mockchain.Fault{Kind: mockchain.Drop})
+		in := r.newIntent()
+		if _, err := r.run(in.ID()); !errors.Is(err, chain.ErrUnavailable) {
+			t.Fatalf("err = %v", err)
+		}
+		if r.state(in.ID()) != lifecycle.Authorized {
+			t.Errorf("state %v: not knowing is not a failure", r.state(in.ID()))
+		}
+	})
+	t.Run("the chain answers for another transaction", func(t *testing.T) {
+		r := newRig(t)
+		r.chain.submitErr = chain.ErrRejected
+		r.mock.Inject(mockchain.OpGet, mockchain.Fault{Kind: mockchain.WrongResult, Times: -1,
+			LieTx: func(x chain.TxResult) chain.TxResult { x.Hash = "other"; return x }})
+		in := r.newIntent()
+		if _, err := r.run(in.ID()); !errors.Is(err, ErrInconsistent) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestAPaymentAnotherRunRecordedIsNotFailedFromUnderIt(t *testing.T) {
+	r := newRig(t)
+	in := r.newIntent()
+	// While this run's signer is refusing, another run records and is about to send its own
+	// submission.
+	r.sign.err = signer.ErrRefused
+	r.sign.onSign = func() {
+		p, err := r.mock.Prepare(bg, chain.PrepareRequest{
+			Source: chain.Account{Network: kernel.StellarTestnet, Address: alice},
+			Payee:  chain.Account{Network: kernel.StellarTestnet, Address: bob}, Amount: in.Amount()})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		s := mockchain.SignAll(p)
+		_, _ = r.ev.RecordSubmission(bg, Submission{Intent: in.ID(), Network: kernel.StellarTestnet, Hash: p.Hash, ValidUntil: p.ValidUntil, Signed: s})
+	}
+	res := r.mustRun(in.ID())
+	if res.Intent.State() != lifecycle.Submitted {
+		t.Fatalf("state %v: the intent was failed although a submission exists", res.Intent.State())
+	}
+	r.mock.Close()
+	if res := r.mustRun(in.ID()); res.Intent.State() != lifecycle.SourceChainConfirmed || r.balance(bob) != ten {
+		t.Errorf("state %v, payee %d", res.Intent.State(), r.balance(bob))
+	}
+}
+
+func TestATransactionSentForAnIntentAnotherRunFailedIsFlagged(t *testing.T) {
+	r := newRig(t)
+	in := r.newIntent()
+	// After the send, another run fails the intent before this run's move.
+	r.chain.afterSubmit = func() {
+		cur, err := r.mem.Get(bg, in.ID())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		r.store.mu.Lock()
+		r.store.beforeMove = func() {
+			if _, err := r.mem.Transition(bg, cur, lifecycle.Failed, r.executor().actor, ReasonSignerRefused); err != nil {
+				t.Error(err)
+			}
+		}
+		r.store.mu.Unlock()
+	}
+	res := r.mustRun(in.ID())
+	if res.Intent.State() != lifecycle.Failed {
+		t.Fatalf("state %v", res.Intent.State())
+	}
+	if got := r.ev.kinds(in.ID()); !slices.Contains(got, ObservationSentAfterFailure) {
+		t.Errorf("evidence = %v: a payment may land for a failed intent and nothing says so", got)
+	}
+}
+
+func TestTheSecondReadOfAWindowThatClosedIsHeldToTheSameStandard(t *testing.T) {
+	r := newRig(t)
+	in := r.newIntent()
+	r.mustRun(in.ID())
+	sub, _, _ := r.ev.Submission(bg, in.ID())
+	r.advanceTo(sub.ValidUntil + 2)
+	r.mock.Inject(mockchain.OpGet, mockchain.Fault{Kind: mockchain.WrongResult, Times: 1,
+		LieTx: func(x chain.TxResult) chain.TxResult {
+			return chain.TxResult{Hash: x.Hash, Status: chain.StatusNotFound}
+		}})
+	r.mock.Inject(mockchain.OpGet, mockchain.Fault{Kind: mockchain.WrongResult, Times: 1,
+		LieTx: func(x chain.TxResult) chain.TxResult { x.Hash = "other"; return x }})
+	if _, err := r.run(in.ID()); !errors.Is(err, ErrInconsistent) {
+		t.Fatalf("err = %v", err)
+	}
+	if r.state(in.ID()) != lifecycle.Submitted {
+		t.Errorf("state %v", r.state(in.ID()))
 	}
 }

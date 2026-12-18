@@ -231,28 +231,12 @@ func (e *Executor) submit(ctx context.Context, cur Intent) (Intent, Wait, error)
 	if !ok {
 		return Intent{}, WaitNone, ErrNoChain
 	}
-	sub, found, err := e.evidence.Submission(ctx, cur.ID())
+	sub, failure, err := e.obtain(ctx, cur, cl)
 	if err != nil {
-		return Intent{}, WaitNone, fmt.Errorf("paymentengine: reading the submission: %w", err)
+		return Intent{}, WaitNone, err
 	}
-	if found {
-		if err := checkSubmission(cur, sub); err != nil {
-			return Intent{}, WaitNone, err
-		}
-	} else {
-		built, failure, err := e.build(ctx, cur, cl)
-		if err != nil {
-			return Intent{}, WaitNone, err
-		}
-		if failure != "" {
-			return e.fail(ctx, cur, failure)
-		}
-		if sub, err = e.evidence.RecordSubmission(ctx, built); err != nil {
-			return Intent{}, WaitNone, fmt.Errorf("paymentengine: recording the submission: %w", err)
-		}
-		if err := checkSubmission(cur, sub); err != nil {
-			return Intent{}, WaitNone, err
-		}
+	if failure != "" {
+		return e.fail(ctx, cur, failure)
 	}
 
 	hash, err := cl.Submit(ctx, sub.Signed)
@@ -261,22 +245,97 @@ func (e *Executor) submit(ctx context.Context, cur Intent) (Intent, Wait, error)
 		if hash != sub.Hash {
 			return Intent{}, WaitNone, fmt.Errorf("%w: %s", ErrInconsistent, submissionHashMismatch)
 		}
-		next, err := e.move(ctx, cur, lifecycle.Submitted, ReasonSubmitted)
-		return next, WaitNone, err
+		return e.sent(ctx, cur, sub, ReasonSubmitted)
 	case errors.Is(err, chain.ErrAmbiguous):
 		// The transaction may be on the chain. It is submitted as far as anyone can tell, and the
 		// hash is read until the chain says.
 		if err := e.evidence.RecordObservation(ctx, Observation{Intent: cur.ID(), Kind: ObservationSubmitAmbiguous, Hash: sub.Hash}); err != nil {
 			return Intent{}, WaitNone, fmt.Errorf("paymentengine: recording evidence: %w", err)
 		}
-		next, err := e.move(ctx, cur, lifecycle.Submitted, ReasonSubmitAmbiguous)
-		return next, WaitNone, err
-	case errors.Is(err, chain.ErrRejected):
-		return e.fail(ctx, cur, ReasonSubmitRejected)
+		return e.sent(ctx, cur, sub, ReasonSubmitAmbiguous)
+	case errors.Is(err, chain.ErrRejected), errors.Is(err, chain.ErrInvalidRequest):
+		return e.refused(ctx, cur, cl, sub)
 	}
 	// Unavailable, a cancelled context, anything else: nothing is known, the submission is
 	// recorded, and the next run sends the same transaction.
 	return Intent{}, WaitNone, fmt.Errorf("paymentengine: submitting: %w", err)
+}
+
+// sent moves the intent to SUBMITTED after a send. If another run moved it first and it now reads
+// FAILED, a payment may be on its way for a failed intent: the evidence says so.
+func (e *Executor) sent(ctx context.Context, cur Intent, sub Submission, reason string) (Intent, Wait, error) {
+	next, err := e.move(ctx, cur, lifecycle.Submitted, reason)
+	if err != nil {
+		return Intent{}, WaitNone, err
+	}
+	if next.State() == lifecycle.Failed {
+		if err := e.evidence.RecordObservation(ctx, Observation{Intent: cur.ID(), Kind: ObservationSentAfterFailure, Hash: sub.Hash}); err != nil {
+			return Intent{}, WaitNone, fmt.Errorf("paymentengine: recording evidence: %w", err)
+		}
+	}
+	return next, WaitNone, nil
+}
+
+// refused handles a network that says it did not accept the transaction. That is a failure only if
+// the chain does not hold the transaction: a run that sends again after a crash cannot know
+// whether an earlier send landed, and a chain may answer "rejected" to a transaction it already
+// applied. The hash is read first; a chain that holds it has the payment, and the intent is
+// SUBMITTED.
+func (e *Executor) refused(ctx context.Context, cur Intent, cl chain.Client, sub Submission) (Intent, Wait, error) {
+	res, err := cl.Get(ctx, sub.Hash)
+	if err != nil {
+		return Intent{}, WaitNone, fmt.Errorf("paymentengine: reading the transaction after a rejection: %w", err)
+	}
+	if res.Hash != sub.Hash {
+		return Intent{}, WaitNone, fmt.Errorf("%w: the chain answered for another transaction", ErrInconsistent)
+	}
+	if res.Status == chain.StatusNotFound {
+		return e.fail(ctx, cur, ReasonSubmitRejected)
+	}
+	if err := e.evidence.RecordObservation(ctx, Observation{Intent: cur.ID(), Kind: ObservationRejectedButHeld, Hash: sub.Hash, Raw: res.Raw}); err != nil {
+		return Intent{}, WaitNone, fmt.Errorf("paymentengine: recording evidence: %w", err)
+	}
+	return e.sent(ctx, cur, sub, ReasonSubmitAmbiguous)
+}
+
+// obtain returns the intent's submission: the recorded one, or one it builds, signs and records.
+// failure is the reason code when the payment cannot go ahead.
+func (e *Executor) obtain(ctx context.Context, cur Intent, cl chain.Client) (sub Submission, failure string, err error) {
+	recorded := func() (Submission, bool, error) {
+		s, found, err := e.evidence.Submission(ctx, cur.ID())
+		if err != nil {
+			return Submission{}, false, fmt.Errorf("paymentengine: reading the submission: %w", err)
+		}
+		if found {
+			if err := checkSubmission(cur, s); err != nil {
+				return Submission{}, false, err
+			}
+		}
+		return s, found, nil
+	}
+	if s, found, err := recorded(); err != nil || found {
+		return s, "", err
+	}
+	built, failure, err := e.build(ctx, cur, cl)
+	if err != nil {
+		return Submission{}, "", err
+	}
+	if failure != "" {
+		// Another run may have recorded a submission while this one was deciding that it could not
+		// pay: a payment that is on its way is not failed from under it.
+		if s, found, err := recorded(); err != nil || found {
+			return s, "", err
+		}
+		return Submission{}, failure, nil
+	}
+	rec, err := e.evidence.RecordSubmission(ctx, built)
+	if err != nil {
+		return Submission{}, "", fmt.Errorf("paymentengine: recording the submission: %w", err)
+	}
+	if err := checkSubmission(cur, rec); err != nil {
+		return Submission{}, "", err
+	}
+	return rec, "", nil
 }
 
 // checkSubmission refuses a stored submission that does not look like one for the intent.
@@ -401,7 +460,20 @@ func (e *Executor) track(ctx context.Context, cur Intent) (Intent, Wait, error) 
 			}
 			// Only a closed window proves it never landed: until then it may still be taken.
 			if fin.Latest > sub.ValidUntil {
-				return e.conclude(ctx, cur, sub, res, ObservationNotIncluded, ReasonNotIncluded)
+				// The first read may have been made before the last ledgers of the window were
+				// ingested. A read after one that is past the window sees all of them, so this one is
+				// the answer.
+				again, err := cl.Get(ctx, sub.Hash)
+				if err != nil {
+					return Intent{}, WaitNone, fmt.Errorf("paymentengine: reading the transaction: %w", err)
+				}
+				if again.Hash != sub.Hash {
+					return Intent{}, WaitNone, fmt.Errorf("%w: the chain answered for another transaction", ErrInconsistent)
+				}
+				if again.Status == chain.StatusNotFound {
+					return e.conclude(ctx, cur, sub, again, ObservationNotIncluded, ReasonNotIncluded)
+				}
+				// It was there after all: the next run reads it as it is.
 			}
 		}
 		return cur, WaitChain, nil
