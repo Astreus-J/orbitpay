@@ -1,0 +1,28 @@
+{
+  "amount": 50000000,
+  "asset": "native",
+  "calls": {
+    "getNetwork": {
+      "passphrase": "Test SDF Network ; September 2015",
+      "protocolVersion": 30
+    }
+  },
+  "hash": "323032362d31322d31385430303a31393a34302e3635303937323634375a0000",
+  "payee": "GCHSODBA2P5AXXPX75K4G3X22HHMR24AZGUPUH3LQEFRO3EQ52WD4HPV",
+  "recorded": "2026-12-18T00:19:40Z",
+  "scenario": "get_not_found",
+  "sequences": {
+    "getTransaction": [
+      {
+        "applicationOrder": 0,
+        "createdAt": "0",
+        "feeBump": false,
+        "latestLedger": 6305905,
+        "ledger": 0,
+        "status": "NOT_FOUND",
+        "txHash": "323032362d31322d31385430303a31393a34302e3635303937323634375a0000"
+      }
+    ]
+  },
+  "source": "GBZHUAUMOF5XDRL347WBCNWJNZG632JKL7RBEXD2WNM4PBMY6F62DB6Y"
+}
