@@ -37,6 +37,8 @@ type sequencer struct {
 	mu   sync.Mutex
 	seq  map[string][]json.RawMessage
 	one  map[string]json.RawMessage
+	// keep, when set, replaces the fields kept for a method.
+	keep map[string][]string
 }
 
 func (s *sequencer) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -64,6 +66,9 @@ func (s *sequencer) RoundTrip(r *http.Request) (*http.Response, error) {
 	keep := map[string][]string{
 		"sendTransaction": {"status", "hash", "latestLedger", "errorResultXdr"},
 		"getTransaction":  {"status", "txHash", "ledger", "latestLedger"},
+	}
+	for m, f := range s.keep {
+		keep[m] = f
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

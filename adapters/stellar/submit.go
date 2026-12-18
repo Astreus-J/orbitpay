@@ -174,20 +174,12 @@ func (s seen) closed(maxLedger uint32) bool {
 // landed reads the hash: found when the transaction is in a ledger, whether it succeeded or failed.
 // An error means it could not be read, which is not an answer.
 func (c *Client) landed(ctx context.Context, hash chain.TxHash) (seen, error) {
-	if ctx.Err() != nil {
-		return seen{}, ctx.Err()
-	}
-	got, err := call[protocol.GetTransactionResponse](ctx, c.rpc, protocol.GetTransactionMethodName,
-		protocol.GetTransactionRequest{Hash: hash.String()})
+	got, err := c.read(ctx, hash)
 	if err != nil {
-		return seen{}, unavailable(ctx, "getTransaction")
+		return seen{}, err
 	}
 	switch got.Status {
 	case protocol.TransactionStatusSuccess, protocol.TransactionStatusFailed:
-		// An answer about another transaction is not an answer about this one.
-		if got.TransactionHash != "" && got.TransactionHash != hash.String() {
-			return seen{}, fmt.Errorf("%w: getTransaction answered for another hash", chain.ErrUnavailable)
-		}
 		return seen{found: true, latest: got.LatestLedger}, nil
 	case protocol.TransactionStatusNotFound:
 		return seen{latest: got.LatestLedger}, nil
