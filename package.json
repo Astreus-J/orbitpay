@@ -16,6 +16,6 @@
     "lint:openapi": "redocly lint apps/api/openapi/openapi.yaml"
   },
   "devDependencies": {
-    "@redocly/cli": "2.95.1"
+    "@redocly/cli": "2.97.0"
   }
 }
